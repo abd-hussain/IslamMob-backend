@@ -20,7 +20,7 @@ A part marked **Proposed, waits for the founder** can still change. A different 
 
 ## 2. How the app uses Firebase today
 
-Read from `IslamMob-mobile` on 28 December 2026. The Firebase data itself and its security rules were **not** seen.
+Read from `IslamMob-mobile` and checked against its code again on 28 December 2026. Nothing was run, and the Firebase data itself and its security rules were **not** seen.
 
 **Update check** (`version_usecase.dart`, called from `main_container.dart`)
 - Reads `latestVersion` and `minSupportedVersion` from the document for the platform. Below the minimum: forced update. Below the latest: optional update.
@@ -42,6 +42,8 @@ Read from `IslamMob-mobile` on 28 December 2026. The Firebase data itself and it
 | `hidden` | Not shown. Missing means visible | The server leaves hidden copies out |
 | `addedPagesAttachmentLocation` | Read, never used | Dropped |
 
+- The list is read without a sort order, so Mushafs appear in the order of their Firestore document names.
+- One field of an unexpected type in **any** document, hidden or not (a number as `name_referance`, text as `hidden`), makes 2.1.0 show no Mushaf at all.
 - A PDF is written straight to its final name, and counts as downloaded if a file with that name exists. Nothing checks that it is complete.
 - A failed download is only logged: the progress window stays, with nothing but Cancel.
 - "Use" saves on the phone the `id`, both page lists and last page `1` (`setQuranCopyInDB`). The page lists are never updated after that.
@@ -86,7 +88,7 @@ Built. Is the server up, and which environment is it? Errors: none of its own.
 
 ### `GET /v1/app-settings/{platform}`
 
-`platform` is `ios` or `android`. Replaces the `version` documents. Later settings are added to this answer as new fields.
+**Not built yet.** `platform` is `ios` or `android`. Replaces the `version` documents. Later settings are added to this answer as new fields.
 
 ```json
 {"platform": "ios", "latest_version": "3.0.0", "min_supported_version": "2.1.0"}
@@ -98,7 +100,9 @@ Errors: 404 not filled in yet, 422 unknown platform.
 
 ### `GET /v1/mushafs`
 
-The visible Mushafs, in the order to show them. The page lists are shortened here; real answers hold all 114 and all 30.
+**Not built yet.** The visible Mushafs, in the order to show them. The page lists are shortened here; real answers hold all 114 and all 30.
+
+Every field below is always there. Only imported copies can have `description: ""` or `preview_url: null`: show no text or no picture.
 
 ```json
 {
@@ -125,7 +129,7 @@ An empty list is `{"mushafs": []}`. Errors: none of its own.
 
 ### `GET /v1/files/{name}`
 
-`name` is the file's SHA-256 and its ending (`pdf`, `jpg`, `png`, `webp`).
+**Not built yet.** `name` is the file's SHA-256 and its ending (`pdf`, `jpg`, `png`, `webp`).
 
 ```text
 GET /v1/files/<sha256>.pdf
@@ -154,6 +158,8 @@ For the admin panel only. Every route here except sign-in needs `Authorization: 
 
 ### `POST /v1/admin/login`
 
+**Not built yet.**
+
 ```json
 {"email": "admin@example.org", "password": "<password>"}
 ```
@@ -164,7 +170,7 @@ Errors: 401 wrong email or password (the same text for both), 422, 429 after 5 w
 
 ### `POST /v1/admin/logout`
 
-No body. Ends this token.
+**Not built yet.** No body. Ends this token.
 
 ```text
 POST /v1/admin/logout   ->   204
@@ -180,7 +186,7 @@ Errors: 401.
 
 ### `GET /v1/admin/app-settings`
 
-No body. Both platforms; `null` if not filled in.
+**Not built yet.** No body. Both platforms; `null` if not filled in.
 
 ```json
 {
@@ -192,6 +198,8 @@ No body. Both platforms; `null` if not filled in.
 Errors: 401.
 
 ### `PUT /v1/admin/app-settings/{platform}`
+
+**Not built yet.**
 
 ```json
 {"latest_version": "3.0.0", "min_supported_version": "2.1.0", "confirm_min_supported_version": "2.1.0"}
@@ -209,16 +217,16 @@ Errors: 401, 409 the higher minimum is not confirmed, 422 unknown platform, a ve
 |---|---|---|---|
 | `draft` | Never published, not checked | `true` | Edit, review, delete |
 | `checked` | Never published, review passed | `true` | Edit, review, publish, delete |
-| `published` | Phones see it | `false` | Hide |
+| `published` | Phones see it | `false` | Hide. An imported copy with no review also takes its first review |
 | `hidden` | Was published, now not shown | `true` | Review, publish again if the last review passed |
 
-- **A new copy starts as `draft`, with `hidden: true`.** A copy that is not checked cannot be published.
+- **A new copy starts as `draft`, with `hidden: true`.** A copy that is not checked cannot be published. Only the import creates copies that are already published (section 8).
 - **A copy that has been published is never replaced:** its PDF, page lists, texts, language and preview stay as they are, also while hidden. Only `position` can change. A correction is a new copy with a new `id`; the old one is hidden. It can never be deleted.
 - **`revision`** starts at 1 and goes up with every saved change (edit, review, publish, hide). Review and publish send the `revision` they were looking at; an old one gets **409 and changes nothing**. The panel then loads the copy again and the founder looks at it again.
 
 ### `GET /v1/admin/mushafs`
 
-No body. Every copy, in `position` order. Each has the fields of the public list, and `preview_file`, `pdf_file`, `position`, `hidden`, `state`, `revision`, `review` (`null` until recorded), `published_at` (first publication, `null` if never) and `updated_at`. This is **the copy object** that the routes below answer with. Page lists are shortened here.
+**Not built yet.** No body. Every copy, in `position` order. Each has the fields of the public list, and `preview_file` (`null` when `preview_url` is), `pdf_file`, `position`, `hidden`, `state`, `revision`, `review` (`null` until recorded), `published_at` (first publication; for an imported copy, the time of the import; `null` if never) and `updated_at`. This is **the copy object** that the routes below answer with. Page lists are shortened here.
 
 ```json
 {
@@ -250,7 +258,7 @@ Errors: 401.
 
 ### `PUT /v1/admin/mushafs/{id}`
 
-Creates (201) or replaces (200) one copy, and answers with the copy object. Upload its files first. The panel checks the list before creating, so that an existing copy is not replaced by mistake.
+**Not built yet.** Creates (201) or replaces (200) one copy, and answers with the copy object. Upload its files first. The panel checks the list before creating, so that an existing copy is not replaced by mistake.
 
 ```json
 {
@@ -265,18 +273,31 @@ Creates (201) or replaces (200) one copy, and answers with the copy object. Uplo
 }
 ```
 
+**All eight fields are required**, and none may be `null`. Any other field is a 422, also `hidden`: only publish, hide and a failed review change it. Numbers are not accepted as text, nor text as numbers.
+
+One exception: a value equal to the saved one is always accepted, also an imported `description: ""` or `preview_file: null`. So the `position` of an imported copy can still change.
+
+| Field | Rule |
+|---|---|
+| `name` | Text, 1 to 100 characters, not only spaces |
+| `description` | Text, 1 to 500 characters, not only spaces |
+| `language` | `ar` or `en` |
+| `preview_file` | Name of an uploaded `jpg`, `png` or `webp` |
+| `pdf_file` | Name of an uploaded `pdf` |
+| `sorah_to_page_numbers` | Exactly the keys `quranSorahName1` to `quranSorahName114` |
+| `juz_to_page_numbers` | Exactly the keys `1` to `30` |
+| `position` | Whole number, 1 to 1000. Lower is shown first. It need not be unique: equal numbers are ordered by `id` |
+
 - A **new** `id` is 3 to 40 of `a-z 0-9 _ -`, starting with a letter or digit. Phones use it as the file name, and it cannot be changed.
-- **Imported** ids stay exactly as today's `fieldName`, or phones will not recognise a Mushaf they already have: letters, digits, `.`, `_`, `-`, starting with a letter or digit, at most 100. If a real `fieldName` does not fit, the rule is widened, not the name changed.
-- `language` is `ar` or `en`.
-- All 114 sorahs and all 30 juz. Pages are whole numbers, 1 or higher, never going backwards: `"2"` and `2.0` are refused, because they can crash the app's Quran navigation. (The example is shortened and would be refused.)
-- There is no `hidden` in the body (422 if sent): only publish and hide change it.
+- **Imported** ids stay exactly as today's `fieldName`, or phones will not recognise a Mushaf they already have. They follow the wider phone rule (section 7).
+- Pages are whole numbers, 1 or higher, never going backwards: `"2"` and `2.0` are refused, because they can crash the app's Quran navigation. (The example is shortened and would be refused.)
 - On a copy never published, any change except `position` removes its review: it is `draft` again. Sending what is already saved changes nothing.
 
 Errors: 401, 409 a change other than `position` to a published or hidden copy, 422 also for an unknown file name or a wrong file type.
 
 ### `POST /v1/admin/mushafs/{id}/review`
 
-Records the result of the Islamic Reviewer's check of the whole copy: id, texts, language, preview, PDF and page lists.
+**Not built yet.** Records the result of the Islamic Reviewer's check of the whole copy: id, texts, language, preview, PDF and page lists.
 
 **Proposed, waits for the founder:** the founder records the reviewer's result in the panel. A different answer changes only who may call this route.
 
@@ -285,16 +306,17 @@ Records the result of the Islamic Reviewer's check of the whole copy: id, texts,
 ```
 
 - `result` is `passed` or `failed`. **Only `passed` makes a copy checked.** `failed` leaves a `draft`, turns a `checked` copy back into `draft`, and stops a `hidden` copy from being published again.
-- `date` is the day of the check, not after tomorrow (UTC). `note` is optional, at most 500 characters, without people's names.
-- A `published` copy cannot be reviewed: hide it first.
+- `revision`, `result` and `date` are required. `date` is the day of the check, not after tomorrow (UTC). `note` is optional (`""`), at most 500 characters, without people's names.
+- **First review of an imported copy:** a `published` copy with `review: null` is reviewed while it stays published. `passed`: phones see no change. `failed`: the result is saved and the copy becomes `hidden` in the same step (the panel asks before sending it). Then hide it in Firebase too (section 8).
+- Any other `published` copy cannot be reviewed: hide it first.
 
 Answers 200 with the copy object (new `revision`).
 
-Errors: 401, 404, 409 old `revision` or the copy is published, 422.
+Errors: 401, 404, 409 old `revision` or the copy is published and already has a review, 422.
 
 ### `POST /v1/admin/mushafs/{id}/publish`
 
-Shows a copy to phones, for the first time or again.
+**Not built yet.** Shows a copy to phones, for the first time or again.
 
 ```json
 {"revision": 2}
@@ -306,7 +328,7 @@ Errors: 401, 404, 409 old `revision` or the last review is not `passed` (also an
 
 ### `POST /v1/admin/mushafs/{id}/hide`
 
-No body. Takes a published copy out of the public list. Phones that downloaded it keep it.
+**Not built yet.** No body. Takes a published copy out of the public list. Phones that downloaded it keep it.
 
 ```text
 POST /v1/admin/mushafs/example_mushaf/hide   ->   200, the copy object (state "hidden")
@@ -316,7 +338,7 @@ A hidden copy stays as it is. Errors: 401, 404, 409 never published.
 
 ### `DELETE /v1/admin/mushafs/{id}`
 
-No body. Removes a copy that was **never published** (`draft` or `checked`). Its uploaded files stay.
+**Not built yet.** No body. Removes a copy that was **never published** (`draft` or `checked`). Its uploaded files stay.
 
 ```text
 DELETE /v1/admin/mushafs/example_mushaf   ->   204
@@ -326,7 +348,7 @@ Errors: 401, 404, 409 it has been published.
 
 ### `POST /v1/admin/files`
 
-The body is the file itself (not a form), with `Content-Type` `application/pdf`, `image/jpeg`, `image/png` or `image/webp`. The server checks that the content matches the type. Size limit: `ISLAMMOB_MAX_UPLOAD_MB`. The answer:
+**Not built yet.** The body is the file itself (not a form), with `Content-Type` `application/pdf`, `image/jpeg`, `image/png` or `image/webp`. The server checks that the content matches the type. Size limit: `ISLAMMOB_MAX_UPLOAD_MB`. The answer:
 
 ```json
 {"name": "<sha256>.pdf", "url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"}
@@ -344,6 +366,8 @@ The body is the file itself (not a form), with `Content-Type` `application/pdf`,
 | `admin` | `email`, `password_hash` (part of the proposed sign-in) |
 | `admin_tokens` | `token_hash`, `expires_at` (part of the proposed sign-in) |
 
+`state` is not stored. With `published_at` empty a copy is `draft` or `checked` (by `review_result`); otherwise it is `published` or `hidden` (by `hidden`). So **every imported copy gets `published_at`**, the time of the import, hidden ones too, and is locked from the start.
+
 The file contents are in the folder `ISLAMMOB_FILES_DIR`. Development and production each have their own database, folder, admin account and public address, all from the environment. The database has to be backed up together with the folder.
 
 **Proposed, waits for the founder:** the database is a SQLite file on the Mac now, and PostgreSQL before launch. A different answer changes only this paragraph, not the routes.
@@ -355,22 +379,55 @@ The app never waits for the server to start or to show prayer times. Time-out fo
 | What | The app uses |
 |---|---|
 | Update check | A fresh answer only. No answer: no popup, nobody is locked out. A saved answer never forces an update |
-| Mushaf list | 1. The server. 2. The last good server list it saved. 3. **Proposed, waits for the founder:** Firestore `quran_prints`, read as today. 4. A message with "Try again" |
+| Mushaf list | 1. The server. 2. The last good server list it saved. 3. **Proposed, waits for the founder:** Firestore `quran_prints` ("The Firebase list" below). 4. A message with "Try again" |
 | A downloaded Mushaf | Works with no server and no internet, after the checks below |
 | A new download | Needs internet and the file's address |
 | Everything else | Inside the app already |
 
 - **Offline, the Mushaf screens show the saved list:** a downloaded Mushaf can be chosen, and a download says that it needs internet. With no saved list: a message and "Try again".
 - **First start always has Skip:** while loading, offline, after an error and with an empty list.
-- A build with no server address set reads versions and the list from Firebase, as today. The file checks below still apply.
+- A build with no server address set reads versions and the list from Firebase, as today. The checks below still apply.
+
+### The phone's `id` rule
+
+One rule for every `id`, from the server (`id`) or from Firebase (`fieldName`), **checked before it is used as a file name**. The whole text must match:
+
+```text
+^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$
+```
+
+The stricter rule for new ids (section 5) is the server's business; the app does not check it. If the import finds a real `fieldName` that does not fit, this rule is widened before any release. The name is never changed.
 
 ### What counts as a list
 
-- A **valid** server answer is a 200 whose JSON has a `mushafs` array, and every entry has: an `id` that fits the rules of section 5 (check this before using it as a file name), `name`, `language`, `pdf.url`, `pdf.size_bytes`, `pdf.sha256` and both complete page lists with whole numbers. Release builds also require `https` addresses.
+- A **valid** server answer is a 200 whose JSON has a `mushafs` array, and every entry has: an `id` that fits the phone rule and appears once, `name` and `language` as text, `pdf.url`, `pdf.size_bytes` (whole number), `pdf.sha256` (64 of `0-9 a-f`) and both complete page lists with whole numbers. Release builds also require `https` in `pdf.url` and in a `preview_url` that is not `null`.
 - **A valid empty list replaces the saved one.** The app then shows no Mushafs and does not ask Firebase. The chosen, downloaded Mushaf still opens.
 - **A failed or invalid answer does not replace the saved list** (no connection, time-out, error code, unreadable, one bad entry).
 - Only server answers are saved. A Firebase list is used, not saved.
 - So that sizes are known, the app also asks for the list in the background when the Quran tab opens (once per app run). The reader never waits for it.
+
+### The Firebase list (backup)
+
+**Proposed, waits for the founder** (the same question as step 3 above). A build with no server address reads it in any case.
+
+A document is **bad** when any of these is true:
+- `fieldName` is not text that fits the phone's `id` rule, or another document has the same one (then leave out both);
+- `hidden` is there and is not `true` or `false`;
+- `attachmentLocation` is not text starting with `https://` (in every build);
+- `name_referance` or `language` is not text, or is empty;
+- a page list is incomplete or holds anything but whole numbers.
+
+A bad document is left out and the others are shown. `description` and `previewImage` may be missing: show no text or picture, also when `previewImage` is not `https`. Read each field by checking its type, so that one bad document cannot empty the list.
+
+The read has **failed** on an error, after 5 seconds, or when no usable visible document is left (an empty answer can also mean that nothing was reached). Then: step 4, "Try again", and nothing saved on the phone changes.
+
+### The size and SHA-256 the phone keeps
+
+The app saves `size_bytes` and `sha256` by `id`, for the chosen Mushaf and for every Mushaf file on the phone:
+- **Write them** when a server list holds the `id` (fresh values replace older ones), and when a download passes.
+- **Never erase them** because a list no longer has the `id`, is empty, failed or came from Firebase. So a wrong file stays blocked after its copy is hidden.
+
+A Mushaf's values are **known** when the fresh or saved server list has its `id`, or else when the phone has kept them.
 
 ### Page lists of the chosen Mushaf
 
@@ -380,25 +437,25 @@ When a list loads (server or Firebase) and holds the chosen `id` with both page 
 
 Check it before the reader shows it, and again when a list loads. This also covers files downloaded by 2.1.0.
 
-**When the saved or fresh server list has this `id`** (so size and SHA-256 are known):
+**When its size and SHA-256 are known** (above):
 1. A different size: the file is wrong.
 2. The same size: compare the SHA-256 once, before opening, away from the screen's thread. Remember the result with the file's size and change date; compare again only when one of them changes, or when the listed hash does.
 
 Once they are known, a wrong file is **never opened**. If they arrive while the reader already shows it, the reader closes.
 
-**When they are not known** (no saved server list, the `id` is not in it, or only a Firebase list): the app can only detect that the file **cannot be opened as a PDF** (the reader fails, or finds no pages). It **cannot** detect a different or older PDF that opens, damaged pages inside a file that opens, or a cut file that the phone's reader still opens. Such a file is shown.
+**When they are not known** (no server list with this `id` has ever reached the phone, for example when the copy was hidden first): the app can only detect that the file **cannot be opened as a PDF** (the reader fails, or finds no pages). It **cannot** detect a different or older PDF that opens, damaged pages inside a file that opens, or a cut file that the phone's reader still opens. Such a file is shown.
 
 **A wrong or unopenable file:** do not show it. Show a message with **"Download again"**, which follows "Downloads" below. Keep the old file, the last page and the bookmarks until the new file has passed. If no list gives an address for this `id`, offer to choose a Mushaf instead.
 
-On the Mushaf screen and in first start: a downloaded file with a different size than listed shows "Download again" instead of "Use". "Use" runs the check above. When the size is unknown, show "Download again" next to "Use".
+On the Mushaf screen and in first start: a downloaded file with a different size than the known one shows "Download again" instead of "Use". "Use" runs the check above. When the size is unknown, show "Download again" next to "Use".
 
 ### Downloads
 
 These rules hold for every Mushaf download, whether the address came from the server or from Firebase.
 
-1. Download to a temporary name that no `id` can have (such as `.<id>.part`). Give it the name `id` only when the download finished, it opens as a PDF and, when the list gives them, `size_bytes` and `sha256` match. Otherwise delete the temporary file. The old file, if any, stays until then.
+1. Download to a temporary name that no `id` can have (such as `.<id>.part`). Give it the name `id` only when the download finished, it opens as a PDF and, when they are known for this `id`, `size_bytes` and `sha256` match. Otherwise delete the temporary file. The old file, if any, stays until then.
 2. A failed download shows a message and "Try again". No data for 30 seconds counts as failed. Cancel just closes.
-3. **Proposed, waits for the founder (part of Firebase as backup).** An address from a saved server list, and our server cannot be reached (no connection, time-out, no data for 30 seconds, or a 5xx answer): read Firestore `quran_prints`, take the document whose `fieldName` is the same `id` and is not hidden, and download its `attachmentLocation`. **Keep it only if its size and SHA-256 match the saved server list** (and rule 1 passes). If it does not match, there is no such document, or it fails: rule 2. A 4xx answer means the server was reached: no Firebase; show the message and load the list again.
+3. **Proposed, waits for the founder (part of Firebase as backup).** An address from a saved server list, and our server cannot be reached (no connection, time-out, no data for 30 seconds, or a 5xx answer): read Firestore `quran_prints`, take the usable, visible document ("The Firebase list") whose `fieldName` is the same `id`, and download its `attachmentLocation`. **Keep it only if its size and SHA-256 match the saved server list** (and rule 1 passes). If it does not match, there is no such document, or it fails: rule 2. A 4xx answer means the server was reached: no Firebase; show the message and load the list again.
 
 SHA-256 comes from Dart's `crypto` package, already used in `utilities/firebase_manager`.
 
@@ -410,11 +467,15 @@ Version 2.1.0 reads Firebase and will keep doing so. **Remove, rename or move no
 2. **Import** (a command). Nothing is copied by hand, and no Firebase key is used:
    - It reads `version/ios`, `version/android` and every `quran_prints` document without signing in, as the app does (Firestore's public web address; the project name comes from the environment).
    - It downloads each PDF from `attachmentLocation` and each preview image from `previewImage`, `https` only, and saves them on the server.
-   - It keeps `fieldName` as `id` and the same order. **A missing `hidden` means visible.**
-   - A visible document becomes a `published` copy. A hidden one becomes a `hidden` copy: it needs a passed review before it can be published. Neither can be replaced or deleted.
+   - It keeps `fieldName` as `id`. `position` is 1, 2, 3 and so on in the order of the Firestore document names, the order 2.1.0 shows. **A missing `hidden` means visible.**
+   - A visible document becomes a `published` copy. A hidden one becomes a `hidden` copy: it needs a passed review before it can be published. Both get `published_at` (the time of the import), `revision: 1` and `review: null`. Neither can be replaced or deleted.
+   - **Missing values** (allowed for imported copies only). `description` missing or blank: `""`. `previewImage` missing or empty: no preview (`null`). A missing or empty `fieldName`, `name_referance`, `language`, `attachmentLocation` or page list breaks a rule (below). A `previewImage` that is there but cannot be downloaded or is not an image breaks one too.
+   - A `version` document whose two versions are not both there and valid (section 5) is named and not imported; that platform answers 404, so no popup.
+   - A real value longer than a limit of section 5: the limit is widened, not the value cut.
+   - Running it again adds only what the server does not have. It never changes a saved copy, review or setting.
    - **It fails and saves nothing** when two documents have the same `fieldName`, or a `hidden` is not `true` or `false` (text `"true"`, a number, an empty value). The message names them, for example: `Import failed: quran_prints/<document>: "hidden" must be true or false, found text "true". Nothing was saved.` Correct that value in Firebase and run it again. (Read from the code: text or a number there also stops 2.1.0 from showing any Mushaf.)
    - Any other document that breaks a rule of section 5 is named and not imported, and the import ends as failed. If that document is hidden, it is only named and skipped. Nothing is silently repaired.
-3. **Compare** (a script). It reads Firebase again, downloads every file again, and compares every field, every page number and each file's SHA-256 with the server (skipped hidden documents are left out). Any difference is printed and the script fails. Then the Islamic Reviewer looks at every Mushaf.
+3. **Compare** (a script). It reads Firebase again, downloads every file again, and compares every field, every page number and each file's SHA-256 with the server (skipped hidden documents are left out; missing values count as the import fills them). Any difference is printed and the script fails. Then the Islamic Reviewer looks at every Mushaf, and each result is recorded as its first review; a published copy stays published while it is checked (section 5).
 4. Connect the development app to the development server, and test it with the server switched off.
 5. Before any release uses the server: a production host with `https` is chosen, filled by the same import and checked by the same script. The founder's Mac is not a production server.
 6. Release. From then on there are two places.
@@ -426,6 +487,7 @@ Version 2.1.0 reads Firebase and will keep doing so. **Remove, rename or move no
 | Every release | `version/ios` and `version/android` | App settings for `ios` and `android` |
 | New Mushaf | A new `quran_prints` document and file | New copy: upload, review, publish |
 | Corrected PDF or page numbers | A new document with a new `fieldName` and a new file; the old one gets `hidden: true` | A new copy with that same new `id`; the old one is hidden |
+| A Mushaf fails its check | `hidden: true` | Hidden (by the failed review, or by Hide) |
 
 Only a copy that passed its review goes into Firebase. Type page numbers as numbers and `hidden` as true/false. After a Mushaf change, run the compare script.
 

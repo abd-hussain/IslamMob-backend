@@ -22,10 +22,30 @@ def json_examples(text: str) -> list[str]:
     return re.findall(r"^```json\n(.*?)^```", text, re.MULTILINE | re.DOTALL)
 
 
+def built_routes() -> set[str]:
+    return {f"{method.upper()} {path}" for path, methods in app.openapi()["paths"].items() for method in methods}
+
+
 def test_every_route_of_the_server_is_described() -> None:
-    for path, methods in app.openapi()["paths"].items():
-        for method in methods:
-            assert "Not built yet" not in section(f"{method.upper()} {path}"), f"{path} is built: update the doc"
+    for route in built_routes():
+        assert "Not built yet" not in section(route), f"{route} is built: update the doc"
+
+
+def test_every_route_that_is_not_built_says_so() -> None:
+    documented = set(re.findall(r"^### `((?:GET|POST|PUT|PATCH|DELETE) /[^`]*)`$", DOC, re.MULTILINE))
+    assert documented - built_routes()
+    for route in documented - built_routes():
+        assert "**Not built yet.**" in section(route), f"{route} is not built: say so"
+
+
+def test_the_phone_id_rule_accepts_ids_and_refuses_paths() -> None:
+    [rule] = set(re.findall(r"^(\^\[A-Za-z0-9\].*\$)$", DOC, re.MULTILINE))
+    ids = ["example_mushaf", "A", "Madinah.v2", "a" * 100]
+    ids += [mushaf["id"] for mushaf in example_of("GET /v1/mushafs")["mushafs"]]
+    for good in ids:
+        assert re.fullmatch(rule, good), good
+    for bad in ["", ".part", "..", "../x", "a/b", "a b", "_a", "a\n", "a" * 101]:
+        assert not re.fullmatch(rule, bad), repr(bad)
 
 
 def test_every_json_example_is_valid_json() -> None:
@@ -43,6 +63,12 @@ def test_health_answers_as_the_document_says() -> None:
 def example_of(route: str) -> dict:
     [example] = json_examples(section(route))
     return json.loads(example)
+
+
+def test_the_mushaf_example_has_exactly_the_fields_of_the_table() -> None:
+    route = "PUT /v1/admin/mushafs/{id}"
+    fields = re.findall(r"^\| `(\w+)` \|", section(route), re.MULTILINE)
+    assert sorted(fields) == sorted(example_of(route))
 
 
 def test_examples_follow_the_rules_of_the_document() -> None:
