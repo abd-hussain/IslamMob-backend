@@ -1,0 +1,2 @@
+# For `./scripts.sh check` only: the server and the tests don't need it.
+ruff==0.14.0
