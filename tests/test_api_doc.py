@@ -38,6 +38,14 @@ def test_every_route_that_is_not_built_says_so() -> None:
         assert "**Not built yet.**" in section(route), f"{route} is not built: say so"
 
 
+def test_the_route_table_says_what_is_built() -> None:
+    rows = re.findall(r"^\| `((?:GET|POST|PUT|PATCH|DELETE) /[^`]*)` \|[^|]*\| (\w+) \|$", DOC, re.MULTILINE)
+    headings = set(re.findall(r"^### `((?:GET|POST|PUT|PATCH|DELETE) /[^`]*)`$", DOC, re.MULTILINE))
+    assert sorted(route for route, _ in rows) == sorted(headings)
+    for route, state in rows:
+        assert state == ("Built" if route in built_routes() else "Planned"), route
+
+
 def test_the_phone_id_rule_accepts_ids_and_refuses_paths() -> None:
     [rule] = set(re.findall(r"^(\^\[A-Za-z0-9\].*\$)$", DOC, re.MULTILINE))
     ids = ["example_mushaf", "A", "Madinah.v2", "a" * 100]
@@ -79,6 +87,36 @@ def test_the_mushaf_example_has_exactly_the_fields_of_the_table() -> None:
     route = "PUT /v1/admin/mushafs/{id}"
     fields = re.findall(r"^\| `(\w+)` \|", section(route), re.MULTILINE)
     assert sorted(fields) == sorted(example_of(route))
+
+
+def test_every_copy_object_has_the_same_fields_and_a_state_that_fits() -> None:
+    """The panel is built from these examples: review, publish and withdraw must answer like the list."""
+    [listed] = example_of("GET /v1/admin/mushafs")["mushafs"]
+    answers = [json.loads(example) for example in json_examples(DOC) if '"state": ' in example]
+    copies = [answer for answer in answers if "mushafs" not in answer]
+    assert {copy["state"] for copy in [listed, *copies]} == {"checked", "published", "withdrawn"}
+    for copy in [listed, *copies]:
+        assert copy.keys() == listed.keys(), copy["state"]
+        assert copy["hidden"] == (copy["state"] != "published")
+        assert (copy["withdrawn_at"] is not None) == (copy["state"] == "withdrawn")
+        assert (copy["published_at"] is None) == (copy["state"] == "checked")
+        assert copy["state"] == "withdrawn" or copy["replaced_by"] is None
+
+
+def test_the_review_and_withdraw_examples_send_the_fields_of_their_tables() -> None:
+    for route in ("POST /v1/admin/mushafs/{id}/review", "POST /v1/admin/mushafs/{id}/withdraw"):
+        request = json.loads(json_examples(section(route))[0])
+        assert sorted(re.findall(r"^\| `(\w+)` \|", section(route), re.MULTILINE)) == sorted(request), route
+
+
+def test_a_withdrawn_copy_is_not_listed_and_its_replacement_is() -> None:
+    public = example_of("GET /v1/mushafs")
+    listed = {mushaf["id"] for mushaf in public["mushafs"]}
+    assert public["withdrawn"]
+    for gone in public["withdrawn"]:
+        assert set(gone) == {"id", "replaced_by"}
+        assert gone["id"] not in listed
+        assert gone["replaced_by"] is None or gone["replaced_by"] in listed
 
 
 def test_examples_follow_the_rules_of_the_document() -> None:
