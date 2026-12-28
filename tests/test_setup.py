@@ -12,6 +12,7 @@ import httpx
 import psycopg
 import pytest
 
+from app import clock
 from app.db import Database, connect, migrate
 from app.manage import why_the_database_failed
 from app.settings import Settings
@@ -22,9 +23,8 @@ SECRET = "not-a-real-db-password"
 
 
 def production(**values: str) -> Settings:
-    return Settings(
-        _env_file=None, environment="production", database_password=SECRET, **{"admin_origins": "", **values}
-    )
+    defaults = {"admin_origins": "", "files_dir": "/srv/islammob/files"}
+    return Settings(_env_file=None, environment="production", database_password=SECRET, **{**defaults, **values})
 
 
 def development(**values: str) -> Settings:
@@ -46,6 +46,9 @@ LIVE = "postgresql://app@db/islammob"
         {"public_url": API, "database_url": "postgresql://app@db"},  # no name: the server would choose one
         {"public_url": API, "database_url": LIVE, "admin_origins": "http://localhost:8100"},
         {"public_url": API, "database_url": LIVE, "admin_origins": "*"},
+        {"public_url": API, "database_url": LIVE, "files_dir": "/srv/islammob/files_dev"},
+        {"public_url": API, "database_url": LIVE, "files_dir": "~/IslamMob-data/files_dev"},  # the default
+        {"public_url": API, "database_url": LIVE, "files_dir": "files"},
     ],
 )
 def test_production_refuses_unsafe_settings_without_printing_the_password(values: dict) -> None:
@@ -63,6 +66,10 @@ def test_production_refuses_unsafe_settings_without_printing_the_password(values
         {"admin_origins": "*"},
         {"admin_origins": "http://localhost:8100/"},  # a browser never sends the last slash
         {"admin_origins": "localhost:8100"},
+        {"files_dir": "/srv/islammob/files"},  # the folder of production
+        {"files_dir": "files_dev"},  # not a full path
+        {"files_dir": ""},
+        {"max_upload_mb": 0},
     ],
 )
 def test_development_refuses_the_production_database_and_wrong_origins(values: dict) -> None:
@@ -168,6 +175,36 @@ def test_migrations_run_once() -> None:
     assert migrate() == []  # the fixture ran them
 
 
+def serve_a_mushaf(client: httpx.Client, signed_in: dict) -> None:
+    """A large file over a real connection: upload, save, review, publish, then download in two parts."""
+    quran = b"%PDF-" + os.urandom(3 * 1024 * 1024)
+    pdf = {**signed_in, "Content-Type": "application/pdf"}
+    assert client.post("/v1/admin/files", content=quran, headers={"Content-Type": "application/pdf"}).status_code == 401
+    uploaded = client.post("/v1/admin/files", content=quran, headers=pdf)
+    assert uploaded.status_code == 201, uploaded.text
+    png = {**signed_in, "Content-Type": "image/png"}
+    preview = client.post("/v1/admin/files", content=b"\x89PNG\r\n\x1a\n", headers=png).json()
+    copy = {
+        "name": "Example Mushaf", "description": "Short description", "language": "ar", "position": 1,
+        "pdf_file": uploaded.json()["name"], "preview_file": preview["name"],
+        "sorah_to_page_numbers": {f"quranSorahName{number}": number for number in range(1, 115)},
+        "juz_to_page_numbers": {str(number): number for number in range(1, 31)},
+    }
+    mushaf = "/v1/admin/mushafs/example_mushaf"
+    assert client.put(mushaf, json=copy, headers=signed_in).status_code == 201
+    review = {"revision": 1, "result": "passed", "date": clock.utc_now().date().isoformat()}
+    assert client.post(f"{mushaf}/review", json=review, headers=signed_in).status_code == 200
+    assert client.post(f"{mushaf}/publish", json={"revision": 2}, headers=signed_in).status_code == 200
+
+    [listed] = client.get("/v1/mushafs").json()["mushafs"]
+    path = f"/v1/files/{listed['pdf']['sha256']}.pdf"
+    first = client.get(path, headers={"Range": "bytes=0-1048575"})
+    rest = client.get(path, headers={"Range": "bytes=1048576-"})
+    assert (first.status_code, rest.status_code) == (206, 206)
+    assert first.content + rest.content == quran
+    assert listed["pdf"]["size_bytes"] == len(quran)
+
+
 def test_the_real_commands_from_account_to_answer(database: str, tmp_path: Path) -> None:
     """./scripts.sh create-admin, then ./scripts.sh start, then real requests. No IP address is logged."""
     with socket.socket() as free:
@@ -175,7 +212,8 @@ def test_the_real_commands_from_account_to_answer(database: str, tmp_path: Path)
         port = free.getsockname()[1]
     panel = "http://localhost:8100"
     environment = {
-        **os.environ, "ISLAMMOB_DATABASE_URL": database, "ISLAMMOB_ADMIN_ORIGINS": panel, "PORT": str(port)
+        **os.environ, "ISLAMMOB_DATABASE_URL": database, "ISLAMMOB_ADMIN_ORIGINS": panel, "PORT": str(port),
+        "ISLAMMOB_FILES_DIR": str(tmp_path / "served_test"), "ISLAMMOB_MAX_UPLOAD_MB": "5",
     }
     password = "only-for-this-test"
 
@@ -216,6 +254,7 @@ def test_the_real_commands_from_account_to_answer(database: str, tmp_path: Path)
                 assert answer.json()["latest_version"] == "3.0.0"
                 assert answer.headers["Cache-Control"] == "no-store"
                 assert client.post("/v1/admin/login", content=b" " * 100_000).status_code == 413
+                serve_a_mushaf(client, headers)
         finally:
             os.killpg(server.pid, signal.SIGTERM)
             server.wait(timeout=30)

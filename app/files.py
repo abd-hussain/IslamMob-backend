@@ -1,0 +1,208 @@
+"""The files that replace Firebase Storage: Mushaf PDFs and their preview images.
+
+A file is named after its SHA-256, so it never changes under its name and the same file is kept once.
+The content is in the folder ISLAMMOB_FILES_DIR, the list of files in the table `files`.
+"""
+
+import hashlib
+import os
+import re
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
+
+from app import clock
+from app.auth import require_admin
+from app.db import connect
+from app.settings import settings
+
+# The allowed types: the ending of the name, and how the content must begin.
+TYPES = {
+    "application/pdf": ("pdf", re.compile(rb"%PDF-")),
+    "image/jpeg": ("jpg", re.compile(rb"\xff\xd8\xff")),
+    "image/png": ("png", re.compile(rb"\x89PNG\r\n\x1a\n")),
+    "image/webp": ("webp", re.compile(rb"RIFF.{4}WEBP", re.DOTALL)),
+}
+NAME = re.compile(r"[0-9a-f]{64}\.(pdf|jpg|png|webp)")
+# One part of a file: "bytes=10-20", "bytes=10-" or "bytes=-20".
+RANGE = re.compile(r"bytes=([0-9]{0,18})-([0-9]{0,18})")
+CHUNK = 256 * 1024
+FOREVER = "public, max-age=31536000, immutable"
+
+public = APIRouter(prefix="/v1", tags=["files"])
+admin = APIRouter(prefix="/v1/admin", tags=["admin: files"], dependencies=[Depends(require_admin)])
+
+
+class TooLarge(ValueError):
+    pass
+
+
+class WrongContent(ValueError):
+    pass
+
+
+class StoredFile(BaseModel):
+    name: str
+    url: str
+    size_bytes: int
+    sha256: str
+
+
+def url(name: str) -> str:
+    """Built from the server's own setting, never from the request."""
+    return f"{settings.public_url.rstrip('/')}/v1/files/{name}"
+
+
+class NewFile:
+    """Takes a file piece by piece. It gets its real name only when all of it is here and it is what it says.
+
+    with NewFile("application/pdf") as new:
+        new.write(piece)
+        stored, created = new.save()
+    """
+
+    def __init__(self, content_type: str) -> None:
+        self.content_type = content_type
+        self.ending, self.start_of_content = TYPES[content_type]
+        self.size = 0
+        self._hash = hashlib.sha256()
+        self._start = b""
+        settings.files_path.mkdir(parents=True, exist_ok=True)
+        # A name no file is served under, in the same folder, so that the last step is one rename.
+        self._file = tempfile.NamedTemporaryFile(dir=settings.files_path, prefix=".upload-", delete=False)
+
+    def __enter__(self) -> "NewFile":
+        return self
+
+    def __exit__(self, *error: object) -> None:
+        self._file.close()
+        Path(self._file.name).unlink(missing_ok=True)  # gone already after a successful save
+
+    def write(self, piece: bytes) -> None:
+        self.size += len(piece)
+        if self.size > settings.max_upload_mb * 1024 * 1024:
+            raise TooLarge(f"The file is larger than {settings.max_upload_mb} MB")
+        if len(self._start) < 16:
+            self._start += piece[:16]
+        self._hash.update(piece)
+        self._file.write(piece)
+
+    def save(self) -> tuple[StoredFile, bool]:
+        """The stored file, and whether it is new."""
+        if not self.start_of_content.match(self._start):
+            raise WrongContent("The content does not match the file type")
+        sha256 = self._hash.hexdigest()
+        name = f"{sha256}.{self.ending}"
+        self._file.flush()
+        os.fsync(self._file.fileno())
+        self._file.close()
+        # Also when the file is known: this puts back content that was lost or damaged.
+        os.replace(self._file.name, settings.files_path / name)
+        with connect() as db:
+            created = db.execute(
+                "INSERT INTO files (name, content_type, size_bytes, created_at) "
+                "VALUES (:name, :content_type, :size_bytes, :created_at) ON CONFLICT (name) DO NOTHING",
+                name=name,
+                content_type=self.content_type,
+                size_bytes=self.size,
+                created_at=clock.stamp(clock.utc_now()),
+            ).rowcount
+        return StoredFile(name=name, url=url(name), size_bytes=self.size, sha256=sha256), bool(created)
+
+
+# For the /docs page only: the body is the file itself, not a form.
+BODY = {"required": True, "content": {kind: {"schema": {"type": "string", "format": "binary"}} for kind in TYPES}}
+
+
+@admin.post("/files", status_code=201, openapi_extra={"requestBody": BODY})
+async def upload_file(request: Request, response: Response) -> StoredFile:
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if content_type not in TYPES:
+        raise HTTPException(415, f"Send the file itself, with Content-Type {', '.join(TYPES)}")
+    length = request.headers.get("content-length", "")
+    try:
+        # Refused before a byte is read, when the sender says how long it is.
+        if length.isdecimal() and int(length) > settings.max_upload_mb * 1024 * 1024:
+            raise TooLarge(f"The file is larger than {settings.max_upload_mb} MB")
+        with NewFile(content_type) as new:
+            async for piece in request.stream():
+                new.write(piece)
+            stored, created = await run_in_threadpool(new.save)
+    except TooLarge as error:
+        raise HTTPException(413, str(error)) from None
+    except WrongContent as error:
+        raise HTTPException(415, str(error)) from None
+    except ClientDisconnect:
+        raise HTTPException(400, "The upload was cut off") from None
+    if not created:
+        response.status_code = 200
+    return stored
+
+
+def _only_withdrawn_copies_use(db: Any, name: str) -> bool:
+    uses = db.execute(
+        "SELECT withdrawn_at FROM mushafs WHERE pdf_file = :name OR preview_file = :name", name=name
+    ).fetchall()
+    return bool(uses) and all(use["withdrawn_at"] is not None for use in uses)
+
+
+def _wanted_part(header: str, size: int) -> tuple[int, int] | None:
+    """The first and last byte asked for. None: send the whole file (also for a header we don't understand)."""
+    found = RANGE.fullmatch(header.strip())
+    if not found or found.groups() == ("", ""):
+        return None
+    first, last = found.groups()
+    if not first:  # the last so many bytes
+        start, end = max(size - int(last), 0), size - 1
+    else:
+        start, end = int(first), min(int(last), size - 1) if last else size - 1
+        if last and int(last) < start:
+            return None
+    if start >= size or (not first and int(last) == 0):
+        raise HTTPException(416, "That part of the file does not exist", {"Content-Range": f"bytes */{size}"})
+    return start, end
+
+
+def _read(path: Path, start: int, length: int) -> Iterator[bytes]:
+    with path.open("rb") as file:
+        file.seek(start)
+        while length > 0 and (piece := file.read(min(CHUNK, length))):
+            length -= len(piece)
+            yield piece
+
+
+@public.get("/files/{name}", response_class=StreamingResponse)
+def download_file(name: str, request: Request) -> StreamingResponse:
+    saved = None
+    if NAME.fullmatch(name):
+        with connect() as db:
+            saved = db.one("SELECT content_type, size_bytes FROM files WHERE name = :name", name=name)
+            if saved and _only_withdrawn_copies_use(db, name):
+                saved = None
+    path = settings.files_path / name
+    # A file that is missing or cut short on the disk is never sent.
+    if not saved or not path.is_file() or path.stat().st_size != saved["size_bytes"]:
+        raise HTTPException(404, "Not found")
+
+    size = saved["size_bytes"]
+    etag = f'"{name.split(".")[0]}"'
+    headers = {"Accept-Ranges": "bytes", "Cache-Control": FOREVER, "ETag": etag, "X-Content-Type-Options": "nosniff"}
+    part = None
+    # If-Range: "only the part, if the file is still this one". Otherwise the whole file.
+    if request.headers.get("if-range", etag) == etag:
+        part = _wanted_part(request.headers.get("range", ""), size)
+    status, start, end = 200, 0, size - 1
+    if part:
+        status, (start, end) = 206, part
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    headers["Content-Length"] = str(end - start + 1)
+    return StreamingResponse(
+        _read(path, start, end - start + 1), status_code=status, headers=headers, media_type=saved["content_type"]
+    )

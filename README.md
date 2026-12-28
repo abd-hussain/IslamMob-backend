@@ -17,6 +17,10 @@ Then open http://localhost:8000/docs. The first start installs the packages, cre
 
 **Changing the app settings without the admin panel:** on that page, run `POST /v1/admin/login`, copy the `token`, press **Authorize** and paste it. Then use `PUT /v1/admin/app-settings/{platform}`.
 
+**Adding a Quran copy without the panel**, signed in the same way: upload the PDF and its preview picture with `POST /v1/admin/files`, save the copy with `PUT /v1/admin/mushafs/{id}`, record the Islamic Reviewer's result with `.../review`, then `.../publish`. The rules are in `docs/api.md`, section 5. Phones read `GET /v1/mushafs`.
+
+Uploaded files are kept outside the project, in `~/IslamMob-data/files_dev` (`ISLAMMOB_FILES_DIR`). Back that folder up together with the database.
+
 ## Test
 
 ```bash
@@ -31,9 +35,9 @@ To try the server without PostgreSQL, set `ISLAMMOB_DATABASE_URL=sqlite:///try.d
 
 ## Development and production
 
-Each has its own settings and its own database. The server refuses to start when they are mixed up:
+Each has its own settings, database and files folder. The server refuses to start when they are mixed up:
 
-- A development database has a name ending in `_dev` or `_test`; the production database never does.
+- A development database and files folder have a name ending in `_dev` or `_test`; the production ones never do.
 - Production needs `https://` for its own address and for the admin panel's.
 
 ## Rules

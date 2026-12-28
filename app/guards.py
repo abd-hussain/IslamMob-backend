@@ -4,10 +4,13 @@ from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-# Far above the largest real JSON body. The file upload will need its own, larger limit.
+# Far above the largest real JSON body.
 MAX_BODY_BYTES = 64 * 1024
-# An old update answer could force or hide an update, and admin answers hold tokens and settings.
-NEVER_STORED = ("/v1/app-settings", "/v1/admin")
+# The one route with larger bodies. It checks the sign-in first and has its own limit, see app/files.py.
+UPLOAD_PATH = "/v1/admin/files"
+# An old update answer could force or hide an update, an old Mushaf list could hide a withdrawal, and admin
+# answers hold tokens and settings.
+NEVER_STORED = ("/v1/app-settings", "/v1/mushafs", "/v1/admin")
 
 
 class Guards:
@@ -23,6 +26,10 @@ class Guards:
             if message["type"] == "http.response.start" and scope["path"].startswith(NEVER_STORED):
                 MutableHeaders(scope=message)["Cache-Control"] = "no-store"
             await send(message)
+
+        if scope["method"] == "POST" and scope["path"] == UPLOAD_PATH:
+            await self.app(scope, receive, answer)  # not read here: a Quran file does not belong in memory
+            return
 
         # The body is read here, so a huge one is dropped before anybody parses it, signed in or not.
         body = bytearray()

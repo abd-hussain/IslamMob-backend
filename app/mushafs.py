@@ -1,0 +1,463 @@
+"""The Quran copies (Mushafs). The rules are in docs/api.md, sections 4 and 5.
+
+Two rules protect the reader, and every route here keeps them:
+- Nothing new reaches phones without a passed review of the Islamic Reviewer.
+- A copy that was published is never changed. A correction is a new copy.
+
+Every change is written only if the copy still has the `revision` it was read with.
+"""
+
+import json
+import re
+from datetime import date, timedelta
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app import clock, files
+from app.auth import require_admin
+from app.db import Database, connect
+
+# Ids made here. Imported ones keep the name Firebase had, and follow the wider rule of the phone.
+NEW_ID = re.compile(r"[a-z0-9][a-z0-9_-]{2,39}")
+PHONE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+SORAH_KEYS = [f"quranSorahName{number}" for number in range(1, 115)]
+JUZ_KEYS = [str(number) for number in range(1, 31)]
+PAGE_LISTS = {"sorah_to_page_numbers": SORAH_KEYS, "juz_to_page_numbers": JUZ_KEYS}
+PREVIEW_ENDINGS = (".jpg", ".png", ".webp")
+CHANGED_MEANWHILE = "The copy was changed at the same time: load it again"
+
+public = APIRouter(prefix="/v1", tags=["mushafs"])
+admin = APIRouter(prefix="/v1/admin", tags=["admin: mushafs"], dependencies=[Depends(require_admin)])
+
+State = Literal["draft", "checked", "published", "hidden", "withdrawn"]
+
+
+class Pdf(BaseModel):
+    url: str
+    size_bytes: int
+    sha256: str
+
+
+class Mushaf(BaseModel):
+    id: str
+    name: str
+    description: str
+    language: str
+    preview_url: str | None
+    pdf: Pdf
+    sorah_to_page_numbers: dict[str, int]
+    juz_to_page_numbers: dict[str, int]
+
+
+class Withdrawn(BaseModel):
+    id: str
+    replaced_by: str | None
+    replacement_coming: bool
+
+
+class PublicList(BaseModel):
+    mushafs: list[Mushaf]
+    withdrawn: list[Withdrawn]
+
+
+class Review(BaseModel):
+    result: str
+    date: str
+    note: str
+
+
+class Copy(Mushaf):
+    """A copy as the admin panel sees it."""
+
+    preview_file: str | None
+    pdf_file: str
+    position: int
+    hidden: bool
+    state: State
+    revision: int
+    review: Review | None
+    published_at: str | None
+    withdrawn_at: str | None
+    replaced_by: str | None
+    replacement_coming: bool | None
+    updated_at: str
+
+
+class Copies(BaseModel):
+    mushafs: list[Copy]
+
+
+# Strict: numbers are not accepted as text, nor text as numbers.
+class Body(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class CopyContent(Body):
+    """Only the types. The rules are checked by `_check`, on the values that differ from the saved ones."""
+
+    name: str
+    description: str
+    language: str
+    preview_file: str | None
+    pdf_file: str
+    sorah_to_page_numbers: dict[str, int]
+    juz_to_page_numbers: dict[str, int]
+    position: int
+
+
+class NewReview(Body):
+    revision: int
+    result: Literal["passed", "failed"]
+    date: str
+    note: Annotated[str, Field(max_length=500)] = ""
+
+
+class Publish(Body):
+    revision: int
+    confirm_pdf_sha256: str | None = None
+
+
+class Withdraw(Body):
+    revision: int
+    confirm_id: str
+    replaced_by: str | None
+    replacement_coming: bool
+
+    @model_validator(mode="after")
+    def a_named_replacement_is_coming(self) -> "Withdraw":
+        if self.replaced_by is not None and not self.replacement_coming:
+            raise ValueError("with a copy in replaced_by, replacement_coming is true")
+        return self
+
+
+def _wrong(where: str, field: str, message: str) -> RequestValidationError:
+    """A 422 that looks like every other one."""
+    return RequestValidationError([{"type": "value_error", "loc": (where, field), "msg": message}])
+
+
+def _can_be_saved(text: str) -> bool:
+    """The database takes no zero character and no half of a character."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return "\0" not in text
+
+
+def _state(row: Any) -> State:
+    if row["withdrawn_at"] is not None:
+        return "withdrawn"
+    if row["published_at"] is None:
+        return "checked" if row["review_result"] == "passed" else "draft"
+    return "hidden" if row["hidden"] else "published"
+
+
+def _rows(db: Database) -> dict[str, Any]:
+    """Every copy by id, in the order to show them. There are only a few."""
+    rows = db.execute("SELECT * FROM mushafs").fetchall()
+    return {row["id"]: row for row in sorted(rows, key=lambda row: (row["position"], row["id"]))}
+
+
+def _sizes(db: Database) -> dict[str, int]:
+    return {row["name"]: row["size_bytes"] for row in db.execute("SELECT name, size_bytes FROM files").fetchall()}
+
+
+def _saved(row: Any) -> dict[str, Any]:
+    """The eight fields of CopyContent, as saved."""
+    content = {field: row[field] for field in CopyContent.model_fields}
+    for field in PAGE_LISTS:
+        content[field] = json.loads(content[field])
+    return content
+
+
+def _phone_fields(row: Any, sizes: dict[str, int]) -> dict[str, Any]:
+    content = _saved(row)
+    return {
+        "id": row["id"],
+        "name": content["name"],
+        "description": content["description"],
+        "language": content["language"],
+        "preview_url": files.url(content["preview_file"]) if content["preview_file"] else None,
+        "pdf": {
+            "url": files.url(content["pdf_file"]),
+            "size_bytes": sizes[content["pdf_file"]],
+            "sha256": content["pdf_file"].removesuffix(".pdf"),
+        },
+        "sorah_to_page_numbers": content["sorah_to_page_numbers"],
+        "juz_to_page_numbers": content["juz_to_page_numbers"],
+    }
+
+
+def _copy(row: Any, sizes: dict[str, int]) -> Copy:
+    review = None
+    if row["review_result"]:
+        review = Review(result=row["review_result"], date=row["review_date"], note=row["review_note"])
+    coming = row["replacement_coming"]
+    return Copy(
+        **_phone_fields(row, sizes),
+        preview_file=row["preview_file"],
+        pdf_file=row["pdf_file"],
+        position=row["position"],
+        hidden=bool(row["hidden"]),
+        state=_state(row),
+        revision=row["revision"],
+        review=review,
+        published_at=row["published_at"],
+        withdrawn_at=row["withdrawn_at"],
+        replaced_by=row["replaced_by"],
+        replacement_coming=None if coming is None else bool(coming),
+        updated_at=row["updated_at"],
+    )
+
+
+def _instead_of(row: Any, rows: dict[str, Any]) -> Withdrawn:
+    """What a phone does after it removed this copy. A replacement that was withdrawn too is followed."""
+    target, coming = row["replaced_by"], bool(row["replacement_coming"])
+    seen = {row["id"]}
+    while target in rows and target not in seen and rows[target]["withdrawn_at"] is not None:
+        seen.add(target)
+        target, coming = rows[target]["replaced_by"], bool(rows[target]["replacement_coming"])
+    if target is not None and (target not in rows or _state(rows[target]) != "published"):
+        target, coming = None, True  # hidden for now: the fix is coming
+    return Withdrawn(id=row["id"], replaced_by=target, replacement_coming=coming)
+
+
+@public.get("/mushafs")
+def mushafs() -> PublicList:
+    with connect() as db:
+        rows = _rows(db)
+        sizes = _sizes(db)
+    return PublicList(
+        mushafs=[Mushaf(**_phone_fields(row, sizes)) for row in rows.values() if _state(row) == "published"],
+        withdrawn=sorted(
+            (_instead_of(row, rows) for row in rows.values() if _state(row) == "withdrawn"), key=lambda gone: gone.id
+        ),
+    )
+
+
+@admin.get("/mushafs")
+def all_mushafs() -> Copies:
+    with connect() as db:
+        rows = _rows(db)
+        sizes = _sizes(db)
+    return Copies(mushafs=[_copy(row, sizes) for row in rows.values()])
+
+
+def _find(rows: dict[str, Any], mushaf_id: str) -> Any:
+    row = rows.get(mushaf_id)
+    if row is None:
+        raise HTTPException(404, "No such copy")
+    return row
+
+
+def _current(row: Any, revision: int) -> None:
+    if row["revision"] != revision:
+        raise HTTPException(409, "The copy has changed since you looked at it: load it again")
+
+
+def _change(db: Database, row: Any, **values: Any) -> None:
+    """Saves the new values, unless somebody changed the copy since it was read."""
+    values.update(revision=row["revision"] + 1, updated_at=clock.stamp(clock.utc_now()))
+    columns = ", ".join(f"{column} = :{column}" for column in values)  # the names come from this file only
+    changed = db.execute(
+        f"UPDATE mushafs SET {columns} WHERE id = :id AND revision = :was",
+        **values,
+        id=row["id"],
+        was=row["revision"],
+    ).rowcount
+    if not changed:
+        raise HTTPException(409, CHANGED_MEANWHILE)
+
+
+def _answer(db: Database, mushaf_id: str) -> Copy:
+    return _copy(_find(_rows(db), mushaf_id), _sizes(db))
+
+
+def _check(field: str, value: Any, sizes: dict[str, int]) -> None:
+    """The rule of one field, see the table in docs/api.md."""
+    if field in ("name", "description"):
+        longest = 100 if field == "name" else 500
+        if not (value.strip() and len(value) <= longest and _can_be_saved(value)):
+            raise _wrong("body", field, f"Text, 1 to {longest} characters, not only spaces")
+    elif field == "language":
+        if value not in ("ar", "en"):
+            raise _wrong("body", field, "ar or en")
+    elif field == "pdf_file":
+        if value not in sizes or not value.endswith(".pdf"):
+            raise _wrong("body", field, "The name of an uploaded pdf")
+    elif field == "preview_file":
+        if value not in sizes or not value.endswith(PREVIEW_ENDINGS):
+            raise _wrong("body", field, "The name of an uploaded jpg, png or webp")
+    elif field == "position":
+        if not 1 <= value <= 1000:
+            raise _wrong("body", field, "A whole number from 1 to 1000")
+    else:
+        keys = PAGE_LISTS[field]
+        if set(value) != set(keys):
+            raise _wrong("body", field, f"Exactly the keys {keys[0]} to {keys[-1]}")
+        pages = [value[key] for key in keys]
+        if pages[0] < 1 or pages != sorted(pages):
+            raise _wrong("body", field, "Pages from 1 up, never going backwards")
+
+
+def _for_the_database(content: dict[str, Any]) -> dict[str, Any]:
+    for field, keys in PAGE_LISTS.items():
+        if field in content:  # written in the order of the sorahs and juz
+            content[field] = json.dumps({key: content[field][key] for key in keys if key in content[field]})
+    return content
+
+
+@admin.put("/mushafs/{id}", responses={201: {"model": Copy}})
+def save_mushaf(id: str, new: CopyContent, response: Response) -> Copy:
+    content = new.model_dump()
+    with connect() as db:
+        rows = _rows(db)
+        sizes = _sizes(db)
+        row = rows.get(id)
+        if row is None:
+            if not NEW_ID.fullmatch(id):
+                raise _wrong("path", "id", "3 to 40 of a-z 0-9 _ -, starting with a letter or digit")
+            changed = content
+        else:
+            saved = _saved(row)
+            changed = {field: value for field, value in content.items() if value != saved[field]}
+        if row is not None and set(changed) - {"position"} and row["published_at"] is not None:
+            raise HTTPException(409, "A published copy is never changed: save the correction as a new copy")
+        for field, value in changed.items():
+            _check(field, value, sizes)
+
+        if row is None:
+            values = _for_the_database(content)
+            values.update(id=id, hidden=True, revision=1, updated_at=clock.stamp(clock.utc_now()))
+            columns = ", ".join(values)
+            places = ", ".join(f":{column}" for column in values)
+            created = db.execute(
+                f"INSERT INTO mushafs ({columns}) VALUES ({places}) ON CONFLICT (id) DO NOTHING", **values
+            ).rowcount
+            if not created:
+                raise HTTPException(409, CHANGED_MEANWHILE)
+            response.status_code = 201
+        elif changed:
+            if set(changed) - {"position"}:  # the reviewer has not seen this
+                changed.update(review_result=None, review_date=None, review_note=None)
+            _change(db, row, **_for_the_database(changed))
+        return _answer(db, id)
+
+
+@admin.post("/mushafs/{id}/review")
+def review_mushaf(id: str, review: NewReview) -> Copy:
+    latest = clock.utc_now().date() + timedelta(days=1)
+    try:
+        day = date.fromisoformat(review.date) if DAY.fullmatch(review.date) else None
+    except ValueError:  # such as 2026-02-30
+        day = None
+    if day is None or day > latest:
+        raise _wrong("body", "date", "A day such as 2026-12-28, not after tomorrow (UTC)")
+    if not _can_be_saved(review.note):
+        raise _wrong("body", "note", "Text")
+
+    with connect() as db:
+        row = _find(_rows(db), id)
+        _current(row, review.revision)
+        state = _state(row)
+        if state == "withdrawn":
+            raise HTTPException(409, "This copy is withdrawn")
+        if state == "published" and row["review_result"]:
+            raise HTTPException(409, "Hide the copy before reviewing it again")
+        values = {"review_result": review.result, "review_date": review.date, "review_note": review.note}
+        if state == "published" and review.result == "failed":  # an imported copy, in its first review
+            values["hidden"] = True
+        _change(db, row, **values)
+        return _answer(db, id)
+
+
+@admin.post("/mushafs/{id}/publish")
+def publish_mushaf(id: str, publish: Publish) -> Copy:
+    with connect() as db:
+        rows = _rows(db)
+        row = _find(rows, id)
+        _current(row, publish.revision)
+        state = _state(row)
+        if state == "withdrawn":
+            raise HTTPException(409, "A withdrawn copy is never shown again")
+        sha256 = row["pdf_file"].removesuffix(".pdf")
+        needs_confirmation = state != "published" and any(
+            other["withdrawn_at"] is not None and other["pdf_file"] == row["pdf_file"] for other in rows.values()
+        )
+        if state != "published" and row["review_result"] != "passed":
+            raise HTTPException(409, "The copy needs a passed review first")
+        if publish.confirm_pdf_sha256 != (sha256 if needs_confirmation else None):
+            raise HTTPException(
+                409,
+                "This PDF belongs to a withdrawn copy: confirm that the file itself is correct"
+                if needs_confirmation
+                else "No confirmation is needed: send none",
+            )
+        if state != "published":
+            _change(db, row, hidden=False, published_at=row["published_at"] or clock.stamp(clock.utc_now()))
+        return _answer(db, id)
+
+
+@admin.post("/mushafs/{id}/hide")
+def hide_mushaf(id: str) -> Copy:
+    with connect() as db:
+        row = _find(_rows(db), id)
+        if row["published_at"] is None:
+            raise HTTPException(409, "This copy was never published")
+        # One statement, so that hiding never fails because of another save. Hidden and withdrawn stay as they are.
+        db.execute(
+            "UPDATE mushafs SET hidden = :yes, revision = revision + 1, updated_at = :now "
+            "WHERE id = :id AND NOT hidden AND withdrawn_at IS NULL",
+            yes=True,
+            now=clock.stamp(clock.utc_now()),
+            id=row["id"],
+        )
+        return _answer(db, id)
+
+
+@admin.post("/mushafs/{id}/withdraw")
+def withdraw_mushaf(id: str, withdraw: Withdraw) -> Copy:
+    with connect() as db:
+        rows = _rows(db)
+        row = _find(rows, id)
+        target = withdraw.replaced_by
+        if target is not None and (target == id or target not in rows):
+            raise _wrong("body", "replaced_by", "The id of another copy, or null")
+        if withdraw.confirm_id != id:
+            raise HTTPException(409, "confirm_id is not the id of this copy")
+        _current(row, withdraw.revision)
+        if row["published_at"] is None:
+            raise HTTPException(409, "This copy was never published: delete it instead")
+        if target is not None:
+            # Changes nothing, but finds the replacement only if phones see it, and holds it until we have saved.
+            found = db.execute(
+                "UPDATE mushafs SET hidden = hidden WHERE id = :id AND published_at IS NOT NULL "
+                "AND withdrawn_at IS NULL AND NOT hidden AND review_result = 'passed'",
+                id=target,
+            ).rowcount
+            if not found:
+                raise HTTPException(409, "The replacement must be published, with a passed review")
+        coming = None if row["replacement_coming"] is None else bool(row["replacement_coming"])
+        if row["withdrawn_at"] is None or (row["replaced_by"], coming) != (target, withdraw.replacement_coming):
+            _change(
+                db,
+                row,
+                hidden=True,
+                withdrawn_at=row["withdrawn_at"] or clock.stamp(clock.utc_now()),
+                replaced_by=target,
+                replacement_coming=withdraw.replacement_coming,
+            )
+        return _answer(db, id)
+
+
+@admin.delete("/mushafs/{id}", status_code=204, response_class=Response)
+def delete_mushaf(id: str) -> None:
+    with connect() as db:
+        row = _find(_rows(db), id)
+        deleted = db.execute("DELETE FROM mushafs WHERE id = :id AND published_at IS NULL", id=row["id"]).rowcount
+        if not deleted:
+            raise HTTPException(409, "A copy that was published is never deleted")

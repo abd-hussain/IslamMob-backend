@@ -34,7 +34,7 @@ def test_every_route_of_the_server_is_described() -> None:
 
 def test_every_route_that_is_not_built_says_so() -> None:
     documented = set(re.findall(r"^### `((?:GET|POST|PUT|PATCH|DELETE) /[^`]*)`$", DOC, re.MULTILINE))
-    assert documented - built_routes()
+    assert documented  # the pattern finds the headings
     for route in documented - built_routes():
         assert "**Not built yet.**" in section(route), f"{route} is not built: say so"
 
@@ -49,7 +49,7 @@ def test_the_route_table_says_what_is_built() -> None:
 
 def test_the_document_names_every_answer_that_is_never_cached() -> None:
     [rule] = re.findall(r"^- \*\*.*never cached:\*\*.*$", DOC, re.MULTILINE)
-    for prefix in (*NEVER_STORED, "/v1/mushafs"):
+    for prefix in NEVER_STORED:
         assert f"`{prefix}`" in rule, prefix
 
 
