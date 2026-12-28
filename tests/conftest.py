@@ -17,6 +17,7 @@ os.environ.update(
     ISLAMMOB_ADMIN_ORIGINS="http://localhost:5000",
     ISLAMMOB_FILES_DIR="/nonexistent/files_test",
     ISLAMMOB_MAX_UPLOAD_MB="1",
+    ISLAMMOB_FIREBASE_PROJECT="",  # no test may reach a real project
 )
 
 import pytest  # noqa: E402

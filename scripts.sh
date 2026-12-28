@@ -1,5 +1,6 @@
 #!/bin/bash
-# The one place that knows where the Python packages are.  ./scripts.sh test | start | create-admin | check
+# The one place that knows where the Python packages are.
+# ./scripts.sh test | start | create-admin | import | compare | check
 # Packages live outside the project, one folder per version of the requirements, so every copy of the code shares them.
 set -e
 cd "$(dirname "$0")"
@@ -16,7 +17,7 @@ case "$1" in
   start)
     "$ENV/bin/python" -m app.manage migrate
     exec "$ENV/bin/python" -m uvicorn app.main:app --reload --port "${PORT:-8000}" ;;
-  create-admin) exec "$ENV/bin/python" -m app.manage create-admin ;;
+  create-admin | import | compare) exec "$ENV/bin/python" -m app.manage "$1" ;;
   check)  # analysis, then a build with only the packages the server itself needs
     "$ENV/bin/pip" install -q --disable-pip-version-check -r requirements-check.txt
     "$ENV/bin/ruff" check .
@@ -26,5 +27,5 @@ case "$1" in
     "$BUILD/bin/pip" install -q --disable-pip-version-check -r requirements.txt
     "$BUILD/bin/python" -c "import app.manage; from app.main import app; app.openapi()"
     echo "Analysis and build passed." ;;
-  *) echo "./scripts.sh test   or   start   or   create-admin   or   check"; exit 1 ;;
+  *) echo "./scripts.sh test   or   start   or   create-admin   or   import   or   compare   or   check"; exit 1 ;;
 esac

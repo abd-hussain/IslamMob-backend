@@ -1,15 +1,20 @@
-"""Commands run on the server's computer, through scripts.sh: migrate, create-admin."""
+"""Commands run on the server's computer, through scripts.sh: migrate, create-admin, import, compare."""
 
 import getpass
+import sqlite3
 import sys
 
 import psycopg
 
+from app import moving
 from app.auth import MIN_PASSWORD, create_admin
 from app.db import create_database_if_missing, migrate
+from app.settings import settings
+
+COMMANDS = ("migrate", "create-admin", "import", "compare")
 
 
-def why_the_database_failed(error: psycopg.Error) -> str:
+def why_the_database_failed(error: psycopg.Error | sqlite3.Error) -> str:
     """Never repeats the driver's own text: with a mistyped address it can quote part of the password."""
     text = str(error)
     if "password" in text:
@@ -31,16 +36,24 @@ def ask_for_admin() -> None:
 
 
 def main(arguments: list[str]) -> int:
-    if arguments not in (["migrate"], ["create-admin"]):
-        print("Commands: migrate, create-admin")
+    if len(arguments) != 1 or arguments[0] not in COMMANDS:
+        print(f"Commands: {', '.join(COMMANDS)}")
+        return 1
+    [command] = arguments
+    if command in ("import", "compare") and not settings.firebase_project:
+        print("Set ISLAMMOB_FIREBASE_PROJECT in the file .env: the Project ID in the Firebase console.")
         return 1
     try:
+        if command == "compare":  # changes nothing, so it makes no database and no tables
+            return moving.compare()
         create_database_if_missing()
         for name in migrate():
             print(f"Database updated: {name}")
-        if arguments == ["create-admin"]:
+        if command == "create-admin":
             ask_for_admin()
-    except psycopg.Error as error:
+        if command == "import":
+            return moving.import_from_firebase()
+    except (psycopg.Error, sqlite3.Error) as error:
         print(why_the_database_failed(error))
         return 1
     except ValueError as error:

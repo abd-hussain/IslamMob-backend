@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     admin_origins: str = ""  # browser addresses of the admin panel, separated by commas
     files_dir: str = "~/IslamMob-data/files_dev"  # the contents of uploaded files
     max_upload_mb: int = Field(500, ge=1)
+    # The project the import and the comparison read. It becomes part of a web address, so only its own letters.
+    firebase_project: str = Field("", pattern=r"^[a-z0-9-]*$")
 
     @property
     def files_path(self) -> Path:

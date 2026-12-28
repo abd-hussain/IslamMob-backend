@@ -60,6 +60,20 @@ def url(name: str) -> str:
     return f"{settings.public_url.rstrip('/')}/v1/files/{name}"
 
 
+def type_of(start: bytes) -> str | None:
+    """The allowed type that content beginning like this has, if any. 16 bytes are enough."""
+    return next((content_type for content_type, (_, begins) in TYPES.items() if begins.match(start)), None)
+
+
+def intact(name: str) -> bool:
+    """Is the file on the disk, with exactly the content its name says? Reads all of it."""
+    path = settings.files_path / name
+    if not path.is_file():
+        return False
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest() == name.split(".")[0]
+
+
 class NewFile:
     """Takes a file piece by piece. It gets its real name only when all of it is here and it is what it says.
 

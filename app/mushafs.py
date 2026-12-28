@@ -148,7 +148,7 @@ def _can_be_saved(text: str) -> bool:
     return "\0" not in text
 
 
-def _state(row: Any) -> State:
+def state_of(row: Any) -> State:
     if row["withdrawn_at"] is not None:
         return "withdrawn"
     if row["published_at"] is None:
@@ -156,7 +156,7 @@ def _state(row: Any) -> State:
     return "hidden" if row["hidden"] else "published"
 
 
-def _rows(db: Database) -> dict[str, Any]:
+def all_rows(db: Database) -> dict[str, Any]:
     """Every copy by id, in the order to show them. There are only a few."""
     rows = db.execute("SELECT * FROM mushafs").fetchall()
     return {row["id"]: row for row in sorted(rows, key=lambda row: (row["position"], row["id"]))}
@@ -166,7 +166,7 @@ def _sizes(db: Database) -> dict[str, int]:
     return {row["name"]: row["size_bytes"] for row in db.execute("SELECT name, size_bytes FROM files").fetchall()}
 
 
-def _saved(row: Any) -> dict[str, Any]:
+def saved_content(row: Any) -> dict[str, Any]:
     """The eight fields of CopyContent, as saved."""
     content = {field: row[field] for field in CopyContent.model_fields}
     for field in PAGE_LISTS:
@@ -175,7 +175,7 @@ def _saved(row: Any) -> dict[str, Any]:
 
 
 def _phone_fields(row: Any, sizes: dict[str, int]) -> dict[str, Any]:
-    content = _saved(row)
+    content = saved_content(row)
     return {
         "id": row["id"],
         "name": content["name"],
@@ -203,7 +203,7 @@ def _copy(row: Any, sizes: dict[str, int]) -> Copy:
         pdf_file=row["pdf_file"],
         position=row["position"],
         hidden=bool(row["hidden"]),
-        state=_state(row),
+        state=state_of(row),
         revision=row["revision"],
         review=review,
         published_at=row["published_at"],
@@ -221,7 +221,7 @@ def _instead_of(row: Any, rows: dict[str, Any]) -> Withdrawn:
     while target in rows and target not in seen and rows[target]["withdrawn_at"] is not None:
         seen.add(target)
         target, coming = rows[target]["replaced_by"], bool(rows[target]["replacement_coming"])
-    if target is not None and (target not in rows or _state(rows[target]) != "published"):
+    if target is not None and (target not in rows or state_of(rows[target]) != "published"):
         target, coming = None, True  # hidden for now: the fix is coming
     return Withdrawn(id=row["id"], replaced_by=target, replacement_coming=coming)
 
@@ -229,12 +229,12 @@ def _instead_of(row: Any, rows: dict[str, Any]) -> Withdrawn:
 @public.get("/mushafs")
 def mushafs() -> PublicList:
     with connect() as db:
-        rows = _rows(db)
+        rows = all_rows(db)
         sizes = _sizes(db)
     return PublicList(
-        mushafs=[Mushaf(**_phone_fields(row, sizes)) for row in rows.values() if _state(row) == "published"],
+        mushafs=[Mushaf(**_phone_fields(row, sizes)) for row in rows.values() if state_of(row) == "published"],
         withdrawn=sorted(
-            (_instead_of(row, rows) for row in rows.values() if _state(row) == "withdrawn"), key=lambda gone: gone.id
+            (_instead_of(row, rows) for row in rows.values() if state_of(row) == "withdrawn"), key=lambda gone: gone.id
         ),
     )
 
@@ -242,7 +242,7 @@ def mushafs() -> PublicList:
 @admin.get("/mushafs")
 def all_mushafs() -> Copies:
     with connect() as db:
-        rows = _rows(db)
+        rows = all_rows(db)
         sizes = _sizes(db)
     return Copies(mushafs=[_copy(row, sizes) for row in rows.values()])
 
@@ -274,10 +274,10 @@ def _change(db: Database, row: Any, **values: Any) -> None:
 
 
 def _answer(db: Database, mushaf_id: str) -> Copy:
-    return _copy(_find(_rows(db), mushaf_id), _sizes(db))
+    return _copy(_find(all_rows(db), mushaf_id), _sizes(db))
 
 
-def _check(field: str, value: Any, sizes: dict[str, int]) -> None:
+def check_field(field: str, value: Any, sizes: dict[str, int]) -> None:
     """The rule of one field, see the table in docs/api.md."""
     if field in ("name", "description"):
         longest = 100 if field == "name" else 500
@@ -304,7 +304,7 @@ def _check(field: str, value: Any, sizes: dict[str, int]) -> None:
             raise _wrong("body", field, "Pages from 1 up, never going backwards")
 
 
-def _for_the_database(content: dict[str, Any]) -> dict[str, Any]:
+def for_the_database(content: dict[str, Any]) -> dict[str, Any]:
     for field, keys in PAGE_LISTS.items():
         if field in content:  # written in the order of the sorahs and juz
             content[field] = json.dumps({key: content[field][key] for key in keys if key in content[field]})
@@ -315,7 +315,7 @@ def _for_the_database(content: dict[str, Any]) -> dict[str, Any]:
 def save_mushaf(id: str, new: CopyContent, response: Response) -> Copy:
     content = new.model_dump()
     with connect() as db:
-        rows = _rows(db)
+        rows = all_rows(db)
         sizes = _sizes(db)
         row = rows.get(id)
         if row is None:
@@ -323,15 +323,15 @@ def save_mushaf(id: str, new: CopyContent, response: Response) -> Copy:
                 raise _wrong("path", "id", "3 to 40 of a-z 0-9 _ -, starting with a letter or digit")
             changed = content
         else:
-            saved = _saved(row)
+            saved = saved_content(row)
             changed = {field: value for field, value in content.items() if value != saved[field]}
         if row is not None and set(changed) - {"position"} and row["published_at"] is not None:
             raise HTTPException(409, "A published copy is never changed: save the correction as a new copy")
         for field, value in changed.items():
-            _check(field, value, sizes)
+            check_field(field, value, sizes)
 
         if row is None:
-            values = _for_the_database(content)
+            values = for_the_database(content)
             values.update(id=id, hidden=True, revision=1, updated_at=clock.stamp(clock.utc_now()))
             columns = ", ".join(values)
             places = ", ".join(f":{column}" for column in values)
@@ -344,7 +344,7 @@ def save_mushaf(id: str, new: CopyContent, response: Response) -> Copy:
         elif changed:
             if set(changed) - {"position"}:  # the reviewer has not seen this
                 changed.update(review_result=None, review_date=None, review_note=None)
-            _change(db, row, **_for_the_database(changed))
+            _change(db, row, **for_the_database(changed))
         return _answer(db, id)
 
 
@@ -361,9 +361,9 @@ def review_mushaf(id: str, review: NewReview) -> Copy:
         raise _wrong("body", "note", "Text")
 
     with connect() as db:
-        row = _find(_rows(db), id)
+        row = _find(all_rows(db), id)
         _current(row, review.revision)
-        state = _state(row)
+        state = state_of(row)
         if state == "withdrawn":
             raise HTTPException(409, "This copy is withdrawn")
         if state == "published" and row["review_result"]:
@@ -378,10 +378,10 @@ def review_mushaf(id: str, review: NewReview) -> Copy:
 @admin.post("/mushafs/{id}/publish")
 def publish_mushaf(id: str, publish: Publish) -> Copy:
     with connect() as db:
-        rows = _rows(db)
+        rows = all_rows(db)
         row = _find(rows, id)
         _current(row, publish.revision)
-        state = _state(row)
+        state = state_of(row)
         if state == "withdrawn":
             raise HTTPException(409, "A withdrawn copy is never shown again")
         sha256 = row["pdf_file"].removesuffix(".pdf")
@@ -405,7 +405,7 @@ def publish_mushaf(id: str, publish: Publish) -> Copy:
 @admin.post("/mushafs/{id}/hide")
 def hide_mushaf(id: str) -> Copy:
     with connect() as db:
-        row = _find(_rows(db), id)
+        row = _find(all_rows(db), id)
         if row["published_at"] is None:
             raise HTTPException(409, "This copy was never published")
         # One statement, so that hiding never fails because of another save. Hidden and withdrawn stay as they are.
@@ -422,7 +422,7 @@ def hide_mushaf(id: str) -> Copy:
 @admin.post("/mushafs/{id}/withdraw")
 def withdraw_mushaf(id: str, withdraw: Withdraw) -> Copy:
     with connect() as db:
-        rows = _rows(db)
+        rows = all_rows(db)
         row = _find(rows, id)
         target = withdraw.replaced_by
         if target is not None and (target == id or target not in rows):
@@ -457,7 +457,7 @@ def withdraw_mushaf(id: str, withdraw: Withdraw) -> Copy:
 @admin.delete("/mushafs/{id}", status_code=204, response_class=Response)
 def delete_mushaf(id: str) -> None:
     with connect() as db:
-        row = _find(_rows(db), id)
+        row = _find(all_rows(db), id)
         deleted = db.execute("DELETE FROM mushafs WHERE id = :id AND published_at IS NULL", id=row["id"]).rowcount
         if not deleted:
             raise HTTPException(409, "A copy that was published is never deleted")

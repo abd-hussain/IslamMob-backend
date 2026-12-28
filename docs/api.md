@@ -23,7 +23,7 @@ The contract between the server, the phone app and the admin panel. It also says
 | `DELETE /v1/admin/mushafs/{id}` | Panel | Built |
 | `POST /v1/admin/files` | Panel | Built |
 
-The commands `./scripts.sh start` and `create-admin` are built. The import and compare commands (section 8) are planned.
+The commands `./scripts.sh start`, `create-admin`, `import` and `compare` are built (the last two: section 8).
 
 ## 1. What moves, and what stays
 
@@ -670,7 +670,7 @@ SHA-256 comes from Dart's `crypto` package, already used in `utilities/firebase_
 Version 2.1.0 reads Firebase and will keep doing so. **Remove, rename or move nothing in Firebase**, including file addresses, and never upload over a file that is there.
 
 1. Build the routes in development.
-2. **Import** (a command, not built yet: until then, a development server's versions are filled in by hand). In the import nothing is copied by hand, and no Firebase key is used:
+2. **Import** (`./scripts.sh import`, built: see "Running the import" below). In the import nothing is copied by hand, and no Firebase key is used:
    - It reads `version/ios`, `version/android` and every `quran_prints` document without signing in, as the app does (Firestore's public web address; the project name comes from the environment).
    - It downloads each PDF from `attachmentLocation` and each preview image from `previewImage`, `https` only, and saves them on the server.
    - It keeps `fieldName` as `id`. `position` is 1, 2, 3 and so on in the order of the Firestore document names, the order 2.1.0 shows. **A missing `hidden` means visible.**
@@ -682,6 +682,13 @@ Version 2.1.0 reads Firebase and will keep doing so. **Remove, rename or move no
    - **It fails and saves nothing** when two documents have the same `fieldName`, or a `hidden` is not `true` or `false` (text `"true"`, a number, an empty value). The message names them, for example: `Import failed: quran_prints/<document>: "hidden" must be true or false, found text "true". Nothing was saved.` Correct that value in Firebase and run it again. (Read from the code: text or a number there also stops 2.1.0 from showing any Mushaf.)
    - Any other document that breaks a rule of section 5 is named and not imported, and the import ends as failed. If that document is hidden, it is only named and skipped. Nothing is silently repaired.
 3. **Compare** (a script). It reads Firebase again, downloads every file again, and compares every field, every page number and each file's SHA-256 with the server (skipped hidden documents are left out; missing values count as the import fills them; a withdrawn copy must only be hidden in Firebase; a copy that a later import added differs until it is published). Any difference is printed and the script fails. Then the Islamic Reviewer looks at every Mushaf, and each result is recorded as its first review; a published copy stays published while it is checked (section 5).
+
+   - **Who and when:** the Backend Developer builds it, with tests, together with the import, after the file and Quran routes and before step 4.
+   - **Run:** `./scripts.sh compare` on the server's computer. It checks that server (database and saved files) against live Firebase, without a Firebase key, and changes nothing in either.
+   - **Both ways:** a published copy missing from Firebase is a difference; any other server copy with no Firebase document is not. `position` is not compared (Firebase has no such field).
+   - **Result:** the server's environment, then `Compare passed: N copies.` (exit code 0), or one line per difference (`<id>: <what differs>`) and `Compare failed.` (exit code 1). An unreadable document or file, or an empty Firebase list, is a failure.
+   - **For the panel:** no route and no screen. It only reminds the founder to run it. A pass is not the reviewer's result: the founder still records that in the panel (section 5), and publishing depends on that record.
+
 4. Connect the development app to the development server, and test it with the server switched off.
 5. Before any release uses the server: a production host with `https` is chosen, filled by the same import and checked by the same script. The founder's Mac is not a production server. **The import brings no reviews and no withdrawals** (a copy withdrawn in development arrives only `hidden`), so before the release, in production:
    - record the reviewer's result for every copy again;
@@ -706,11 +713,22 @@ In Firebase, always write versions as three single digits (`3.0.0`), and give re
 
 Newer versions never read it. Removing the data in Firebase is a later decision, taken when 2.1.0 is no longer used.
 
+### Running the import and the comparison
+
+Both run on the server's computer and need one setting in `.env`: `ISLAMMOB_FIREBASE_PROJECT`, the Project ID shown in the Firebase console. They read only `version/ios`, `version/android`, `quran_prints` and the files those documents point to, and write nothing to Firebase. A file's address is never printed: it can hold a download token.
+
+- Run the import **before** adding any copy by hand: only a server with no copy at all publishes what 2.1.0 shows.
+- A file address must be `https`, and so must every redirect. A download that breaks off is tried 3 times. The content, not the label Firebase gives it, decides the file's type. Files over `ISLAMMOB_MAX_UPLOAD_MB` are refused.
+- Nothing is saved when Firebase cannot be read, when the `quran_prints` list is empty (most likely the wrong project), or in the two cases of step 2.
+- A `version` document that is missing or not valid is named and does not make the import fail. A platform already filled in on the server is left as it is.
+- Exit code 0: finished. 1: something was not imported, and the lines above say what and why.
+- The comparison also compares the two app settings (`version/ios: …`, `version/android: …`), so versions filled in by hand to try something out show as differences. Missing or not valid on both sides is no difference.
+
 ## 9. Open points
 
 - **2.1.0 keeps its download faults, and any wrong copy.** The rules of section 7 reach only newer versions.
 - **A file replaced in Firebase in the past** would differ from the imported one. A phone that still has the earlier file is then asked to download again, and cannot read it until it has.
-- **The import is not tried.** The app reads without signing in, so Firestore's public web address should answer too. If it refuses, the import stops and we choose another way.
+- **The import has only been tried against a stand-in for Firebase.** The app reads without signing in, so Firestore's public web address should answer too. If it refuses, the import stops and we choose another way.
 - **Firebase security rules were not seen.** If strangers can write to `version` or `quran_prints`, they could force every user to update, or point the app to a changed Quran file. The founder's answer: serve these from our server and stop using Firebase for them. Newer versions do; **2.1.0 phones stay exposed** as long as they are used.
 - The real values of `fieldName` and the page lists are unknown until the import runs. The rules in section 5 are checked against them first.
 - Downloads of large PDFs cost bandwidth. That belongs in the choice of host.
