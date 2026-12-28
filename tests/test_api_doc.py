@@ -38,3 +38,21 @@ def test_every_json_example_is_valid_json() -> None:
 def test_health_answers_as_the_document_says() -> None:
     [example] = json_examples(section("GET /health"))
     assert TestClient(app).get("/health").json() == json.loads(example)
+
+
+def example_of(route: str) -> dict:
+    [example] = json_examples(section(route))
+    return json.loads(example)
+
+
+def test_examples_follow_the_rules_of_the_document() -> None:
+    """The other developers copy the examples, so they must not break the rules around them."""
+    urls = [url for example in json_examples(DOC) for url in re.findall(r'"\w*url": "([^"]*)"', example)]
+    assert urls and all(url.startswith("https://") for url in urls)
+
+    for mushaf in [*example_of("GET /v1/mushafs")["mushafs"], example_of("PUT /v1/admin/mushafs/{id}")]:
+        for pages in (mushaf["sorah_to_page_numbers"], mushaf["juz_to_page_numbers"]):
+            assert all(type(page) is int and page >= 1 for page in pages.values())
+
+    body = example_of("PUT /v1/admin/app-settings/{platform}")
+    assert body["confirm_min_supported_version"] == body["min_supported_version"]
