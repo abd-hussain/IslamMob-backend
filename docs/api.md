@@ -78,7 +78,7 @@ Read from `IslamMob-mobile` and checked against its code again on 28 December 20
 - **Production uses `https` only.** The production server refuses to start unless `ISLAMMOB_PUBLIC_URL` begins with `https://`, and release builds of the app and the panel refuse any other server address. Plain `http` is for development.
 - Inside `/v1` we only **add** fields and routes. Apps ignore fields they don't know. A change that would break a published app goes to `/v2`, and `/v1` stays.
 - Public routes need no sign-in and take no device id, user id, location or contacts.
-- **Update and admin answers are never cached:** every answer under `/v1/app-settings` and `/v1/admin` carries `Cache-Control: no-store`, errors too (not a 500, which has nothing to keep).
+- **Update, Mushaf list and admin answers are never cached:** every answer under `/v1/app-settings`, `/v1/mushafs` (not built yet) and `/v1/admin` carries `Cache-Control: no-store`, errors too (not a 500, which has nothing to keep).
 - A request body over **64 KB** is refused with 413. The file upload (not built) will have its own limit.
 - **Development and production never share data.** A development server refuses to start unless its database name ends in `_dev` or `_test`; a production server refuses one that does, and any address that is not `https`.
 - The server stores nothing about app users. The only personal data is the admin's own email. It writes no request log, so it keeps no IP addresses. A hosting company may keep its own logs: check when choosing one.
@@ -156,8 +156,7 @@ GET /v1/mushafs
 ```
 
 - A withdrawn copy is never in `mushafs`, and stays in `withdrawn` for ever: a phone may connect a year later.
-- `replaced_by` is the `id` of the corrected copy, always one that is in `mushafs`, or `null` when none is offered. If the replacement was withdrawn too, the server names the one that replaced it.
-
+- `replaced_by` is the `id` of the corrected copy, always one that is in `mushafs`, or `null` when none is offered. If the replacement was withdrawn too, the server names the one that replaced it. **If that copy is hidden, the answer is `null`** until it is published again or another is named.
 - The answer carries `Cache-Control: no-store`, so no saved answer can hide a withdrawal.
 
 With nothing to show: `{"mushafs": [], "withdrawn": []}`. Errors: none of its own.
@@ -257,20 +256,21 @@ Errors: 401, 409 the higher minimum is not confirmed, 422 unknown platform, a ve
 | `checked` | Never published, review passed | `true` | Edit, review, publish, delete |
 | `published` | Phones see it | `false` | Hide, withdraw. An imported copy with no review also takes its first review |
 | `hidden` | Was published, now not shown. Phones keep it | `true` | Review, publish again if the last review passed, withdraw |
-| `withdrawn` | It had a mistake. **Phones remove it** | `true` | Nothing, for good. Only its replacement can change |
+| `withdrawn` | It had a mistake. **Phones remove it** | `true` | Nothing, for good. Only its `position` and `replaced_by` can change |
 
 - **A new copy starts as `draft`, with `hidden: true`.**
 - **Nothing new is published without the reviewer's result:** publish answers 409 unless the copy's last review is `passed`, and no other route shows a copy to phones. The one exception is the import, which takes over what version 2.1.0 already shows (section 8).
-- **A copy that has been published is never replaced:** its PDF, page lists, texts, language and preview stay as they are, also while hidden or withdrawn. Only `position` can change. A correction is a new copy with a new `id`; the old one is hidden or withdrawn. It can never be deleted.
+- **A copy that has been published is never replaced:** its PDF, page lists, texts, language and preview stay as they are, also while hidden or withdrawn. Only `position` can change (and, once withdrawn, `replaced_by`). A correction is a new copy with a new `id`; the old one is hidden or withdrawn. It can never be deleted.
 - **`revision`** starts at 1 and goes up with every saved change (edit, review, publish, hide, withdraw). Review, publish and withdraw send the `revision` they were looking at; an old one gets **409 and changes nothing**. The panel then loads the copy again and the founder looks at it again.
 
 ### When a downloaded copy has a mistake
 
 Decided by the founder: phones remove it and require the corrected copy.
 
-- **A mistake in the Quran file or its page numbers:** upload the correction, save it as a new copy, record its review, publish it, then **withdraw** the old copy and name the new one in `replaced_by`. If the correction is not ready, withdraw at once with `replaced_by: null` and name it later.
+- **A mistake in the Quran file or its page numbers:** upload the corrected file (page numbers alone need no new file), save a new copy, record its review, publish it, then **withdraw** the old copy and name the new one in `replaced_by`. If the correction is not ready, withdraw at once with `replaced_by: null` and name it later.
 - **A mistake only in the name, description or preview:** the downloaded Quran is right. Publish a new copy and **hide** the old one.
-- Two copies can use the same wrong file under two ids. Withdraw each: the panel warns when another copy has the same `pdf.sha256`.
+- **The same PDF under two ids:** before a withdrawal, the panel shows the other copies with the same `pdf.sha256` and asks about each. If the Quran file itself is wrong, withdraw them all. If only the page numbers were wrong, the corrected copy rightly uses the same PDF: **never withdraw by the file alone**.
+- **Publishing a PDF that a withdrawn copy had** needs a confirmation (publish, below).
 - Version 2.1.0 reads Firebase, so withdrawing does not reach it (section 8).
 
 ### `GET /v1/admin/mushafs`
@@ -406,10 +406,17 @@ Errors: 401, 404, 409 old `revision`, the copy is withdrawn, or it is published 
 **Not built yet.** Shows a copy to phones, for the first time or again.
 
 ```json
-{"revision": 2}
+{"revision": 2, "confirm_pdf_sha256": "<sha256>"}
 ```
 
-Answers 200 with the copy object: `published`, `hidden: false`. A copy already published stays as it is.
+| Field | Rule |
+|---|---|
+| `revision` | Required. The revision the panel was showing |
+| `confirm_pdf_sha256` | Needed only when a **withdrawn** copy has the same `pdf.sha256`: it repeats that value. Otherwise leave it out. Any other field is a 422 |
+
+Before sending `confirm_pdf_sha256`, the panel asks: "This PDF belongs to a withdrawn copy. Is the file itself correct?" It sends the field only after yes.
+
+Answers 200 with the copy object: `published`, `hidden: false`. A copy already published stays as it is and needs no confirmation.
 
 ```json
 {
@@ -435,7 +442,7 @@ Answers 200 with the copy object: `published`, `hidden: false`. A copy already p
 }
 ```
 
-Errors: 401, 404, 409 old `revision`, the copy is withdrawn, or the last review is not `passed` (also an imported hidden copy that has no review yet), 422.
+Errors: 401, 404, 409 old `revision`, the copy is withdrawn, the last review is not `passed` (also an imported hidden copy that has no review yet), or a needed `confirm_pdf_sha256` is missing or different, 422.
 
 ### `POST /v1/admin/mushafs/{id}/hide`
 
@@ -445,7 +452,11 @@ Errors: 401, 404, 409 old `revision`, the copy is withdrawn, or the last review 
 POST /v1/admin/mushafs/example_mushaf/hide   ->   200, the copy object (state "hidden")
 ```
 
-A hidden or withdrawn copy stays as it is. Errors: 401, 404, 409 never published.
+A hidden or withdrawn copy stays as it is.
+
+**Hiding the replacement of a withdrawn copy** leaves phones with no corrected copy to download. So before sending hide, the panel reads the list, follows each withdrawn copy's `replaced_by` (through other withdrawn copies too), and warns if one ends at this copy. It offers to send **withdraw** again for that old copy, naming another published copy.
+
+Errors: 401, 404, 409 never published.
 
 ### `POST /v1/admin/mushafs/{id}/withdraw`
 
@@ -467,7 +478,7 @@ All three fields are required; any other is a 422.
 | `confirm_id` | Repeats the `id` in the address; sent only after the founder says yes |
 | `replaced_by` | The `id` of a `published` copy whose last review is `passed`, or `null` |
 
-Sent again for a withdrawn copy, it changes only `replaced_by`. The copy object shows the saved `replaced_by`; the public list follows it to a copy that is still shown. A withdrawn copy's `pdf.url` answers 404 unless another copy uses the file. Withdrawn by mistake: save the same files as a new copy with a new `id`, review and publish it.
+Sent again for a withdrawn copy, it changes only `replaced_by`. The copy object shows the saved `replaced_by`; the public list can show another `id` or `null` (section 4). A withdrawn copy's `pdf.url` answers 404 unless another copy uses the file. Withdrawn by mistake: save the same files as a new copy with a new `id`, review it, and publish it with the confirmation.
 
 Answers 200 with the copy object:
 
@@ -534,7 +545,7 @@ Built today: `app_settings`, `admin`, `admin_tokens`, `login_failures`. They are
 
 The file contents are in the folder `ISLAMMOB_FILES_DIR`. Development and production each have their own database, folder, admin account and public address, all from the environment. The database has to be backed up together with the folder.
 
-Decided by the founder: the database is PostgreSQL, also on the Mac, installed now. Its address is `ISLAMMOB_DATABASE_URL`. Its password is only ever read from the setting `ISLAMMOB_DATABASE_PASSWORD`. A production server refuses to start without its own database address.
+Decided by the founder: install PostgreSQL on the Mac now and keep the data in it. The database address is `ISLAMMOB_DATABASE_URL`. **The password goes in `ISLAMMOB_DATABASE_PASSWORD`, never in the address.** The server does not check this, so whoever sets it up must. A production server refuses to start without its own database address.
 
 ## 7. When the server is down, and what the phone checks
 
@@ -578,7 +589,7 @@ The first app version that reads the server must do all of this, or withdrawing 
 
 1. **Remember the `id` for good.** Add it to a list on the phone that is only added to: a later answer without it changes nothing. A withdrawn `id` is never downloaded or opened again, also if a list shows it in `mushafs`.
 2. **Remove the file** and its temporary download, and forget its size and SHA-256. A download of it that is running stops. If the reader is showing it, the reader closes.
-3. **If it was the chosen Mushaf:** say that this copy had a mistake and was removed, and offer **"Download the corrected copy"** (`replaced_by`). The old copy cannot be used instead. The user may choose another Mushaf. With `replaced_by: null`, say that the corrected copy is not ready; the button appears when a later list names one.
+3. **If it was the chosen Mushaf:** say that this copy had a mistake and was removed, and offer **"Download the corrected copy"** (`replaced_by`). The old copy cannot be used instead. The user may choose another Mushaf. With `replaced_by: null`, say that the corrected copy is not ready. Always go by the newest list: `replaced_by` can be named later, change, or become `null` again.
 4. **Keep the last page and the bookmarks** when the corrected copy takes over, also through "Use" (which today sets page 1). A page beyond its end opens the last page.
 
 The corrected copy downloads only when the user taps (it is large), by the rules of "Downloads". The words of the two messages are not written yet.
@@ -648,7 +659,7 @@ Version 2.1.0 reads Firebase and will keep doing so. **Remove, rename or move no
 |---|---|---|
 | Every release | `version/ios` and `version/android` | App settings for `ios` and `android` |
 | New Mushaf | A new `quran_prints` document and file | New copy: upload, review, publish |
-| Corrected PDF or page numbers | A new document with a new `fieldName` and a new file; the old one gets `hidden: true` | A new copy with that same new `id`; the old one is withdrawn |
+| Corrected PDF or page numbers | A new document with a new `fieldName`, and a new file if the PDF was wrong; the old one gets `hidden: true` | A new copy with that same new `id`; the old one is withdrawn |
 | A Mushaf fails its check | `hidden: true` | Hidden (by the failed review, or by Hide); withdrawn if the Quran file or page numbers are wrong |
 
 **Nothing can remove a copy from a 2.1.0 phone.** `hidden: true` only stops new downloads. The one way to reach those phones is a forced update to a version that handles withdrawals (a higher `minSupportedVersion` in Firebase), which is the founder's decision each time.
@@ -661,7 +672,7 @@ Newer versions never read it. Removing the data in Firebase is a later decision,
 
 ## 9. Open points
 
-- **Withdrawing before the correction is ready** (`replaced_by: null`) is offered here, and asked of the founder: phones would have no copy of that Mushaf for a while. If the founder says wait, `null` is refused and the app needs no change.
+- **Withdrawing before the correction is ready** (`replaced_by: null`) is offered here, and asked of the founder: phones would have no copy of that Mushaf for a while. If the founder says no, withdraw refuses `null`, hide refuses a copy that replaces a withdrawn one, and the app needs no change.
 - **2.1.0 keeps its download faults, and any wrong copy.** The rules of section 7 reach only newer versions.
 - **A file replaced in Firebase in the past** would differ from the imported one. A phone that still has the earlier file is then asked to download again, and cannot read it until it has.
 - **The import is not tried.** The app reads without signing in, so Firestore's public web address should answer too. If it refuses, the import stops and we choose another way.

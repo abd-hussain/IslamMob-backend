@@ -6,6 +6,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app.guards import NEVER_STORED
 from app.main import app
 
 DOC = (Path(__file__).parent.parent / "docs" / "api.md").read_text(encoding="utf-8")
@@ -44,6 +45,12 @@ def test_the_route_table_says_what_is_built() -> None:
     assert sorted(route for route, _ in rows) == sorted(headings)
     for route, state in rows:
         assert state == ("Built" if route in built_routes() else "Planned"), route
+
+
+def test_the_document_names_every_answer_that_is_never_cached() -> None:
+    [rule] = re.findall(r"^- \*\*.*never cached:\*\*.*$", DOC, re.MULTILINE)
+    for prefix in (*NEVER_STORED, "/v1/mushafs"):
+        assert f"`{prefix}`" in rule, prefix
 
 
 def test_the_phone_id_rule_accepts_ids_and_refuses_paths() -> None:
@@ -103,8 +110,9 @@ def test_every_copy_object_has_the_same_fields_and_a_state_that_fits() -> None:
         assert copy["state"] == "withdrawn" or copy["replaced_by"] is None
 
 
-def test_the_review_and_withdraw_examples_send_the_fields_of_their_tables() -> None:
-    for route in ("POST /v1/admin/mushafs/{id}/review", "POST /v1/admin/mushafs/{id}/withdraw"):
+def test_the_request_examples_send_the_fields_of_their_tables() -> None:
+    for action in ("review", "publish", "withdraw"):
+        route = f"POST /v1/admin/mushafs/{{id}}/{action}"
         request = json.loads(json_examples(section(route))[0])
         assert sorted(re.findall(r"^\| `(\w+)` \|", section(route), re.MULTILINE)) == sorted(request), route
 
