@@ -6,6 +6,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app.guards import NEVER_STORED
 from app.main import app
 
 DOC = (Path(__file__).parent.parent / "docs" / "api.md").read_text(encoding="utf-8")
@@ -36,6 +37,20 @@ def test_every_route_that_is_not_built_says_so() -> None:
     assert documented - built_routes()
     for route in documented - built_routes():
         assert "**Not built yet.**" in section(route), f"{route} is not built: say so"
+
+
+def test_the_route_table_says_what_is_built() -> None:
+    rows = re.findall(r"^\| `((?:GET|POST|PUT|PATCH|DELETE) /[^`]*)` \|[^|]*\| (\w+) \|$", DOC, re.MULTILINE)
+    headings = set(re.findall(r"^### `((?:GET|POST|PUT|PATCH|DELETE) /[^`]*)`$", DOC, re.MULTILINE))
+    assert sorted(route for route, _ in rows) == sorted(headings)
+    for route, state in rows:
+        assert state == ("Built" if route in built_routes() else "Planned"), route
+
+
+def test_the_document_names_every_answer_that_is_never_cached() -> None:
+    [rule] = re.findall(r"^- \*\*.*never cached:\*\*.*$", DOC, re.MULTILINE)
+    for prefix in (*NEVER_STORED, "/v1/mushafs"):
+        assert f"`{prefix}`" in rule, prefix
 
 
 def test_the_phone_id_rule_accepts_ids_and_refuses_paths() -> None:
@@ -79,6 +94,57 @@ def test_the_mushaf_example_has_exactly_the_fields_of_the_table() -> None:
     route = "PUT /v1/admin/mushafs/{id}"
     fields = re.findall(r"^\| `(\w+)` \|", section(route), re.MULTILINE)
     assert sorted(fields) == sorted(example_of(route))
+
+
+def test_every_copy_object_has_the_same_fields_and_a_state_that_fits() -> None:
+    """The panel is built from these examples: review, publish and withdraw must answer like the list."""
+    [listed] = example_of("GET /v1/admin/mushafs")["mushafs"]
+    answers = [json.loads(example) for example in json_examples(DOC) if '"state": ' in example]
+    copies = [answer for answer in answers if "mushafs" not in answer]
+    assert {copy["state"] for copy in [listed, *copies]} == {"checked", "published", "withdrawn"}
+    for copy in [listed, *copies]:
+        assert copy.keys() == listed.keys(), copy["state"]
+        assert copy["hidden"] == (copy["state"] != "published")
+        assert (copy["withdrawn_at"] is not None) == (copy["state"] == "withdrawn")
+        assert (copy["published_at"] is None) == (copy["state"] == "checked")
+        if copy["state"] == "withdrawn":
+            assert type(copy["replacement_coming"]) is bool
+            assert copy["replacement_coming"] or copy["replaced_by"] is None
+        else:
+            assert copy["replaced_by"] is None and copy["replacement_coming"] is None
+
+
+def test_the_request_examples_send_the_fields_of_their_tables() -> None:
+    # Publish shows the usual request first; its second one holds every field.
+    for action, position in (("review", 0), ("publish", 1), ("withdraw", 0)):
+        route = f"POST /v1/admin/mushafs/{{id}}/{action}"
+        request = json.loads(json_examples(section(route))[position])
+        table = section(route).split("| Field | Rule |")[1]
+        assert sorted(re.findall(r"^\| `(\w+)` \|", table, re.MULTILINE)) == sorted(request), route
+
+
+def test_the_usual_publish_request_sends_no_confirmation() -> None:
+    usual, confirmed = json_examples(section("POST /v1/admin/mushafs/{id}/publish"))[:2]
+    assert json.loads(usual) == {"revision": 2}
+    assert set(json.loads(confirmed)) == {"revision", "confirm_pdf_sha256"}
+
+
+def test_a_withdrawn_copy_is_not_listed_and_its_replacement_is() -> None:
+    public = example_of("GET /v1/mushafs")
+    listed = {mushaf["id"] for mushaf in public["mushafs"]}
+    for gone in public["withdrawn"]:
+        assert set(gone) == {"id", "replaced_by", "replacement_coming"}
+        assert gone["id"] not in listed
+        assert gone["replaced_by"] is None or gone["replaced_by"] in listed
+    # The example shows the three cases a phone must handle: ready, coming and gone.
+    cases = {(gone["replaced_by"] is not None, gone["replacement_coming"]) for gone in public["withdrawn"]}
+    assert cases == {(True, True), (False, True), (False, False)}
+
+
+def test_the_server_will_keep_every_saved_field_of_a_copy() -> None:
+    [columns] = re.findall(r"^\| `mushafs` \|(.*)\|$", DOC, re.MULTILINE)
+    for field in ("published_at", "withdrawn_at", "replaced_by", "replacement_coming"):
+        assert f"`{field}`" in columns, field
 
 
 def test_examples_follow_the_rules_of_the_document() -> None:
