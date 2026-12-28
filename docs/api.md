@@ -2,9 +2,7 @@
 
 The contract between the server, the phone app and the admin panel. It also says how we move from Firebase.
 
-Only `GET /health` is built. Every other route and command is **not built yet**: build against this text, and tell the Backend Developer if something does not fit.
-
-A part marked **Proposed, waits for the founder** can still change. A different answer changes only that part.
+**Built:** `GET /health`, the app settings (public and admin), admin sign-in, and the commands `start` and `create-admin`. Everything about Mushafs and files, and the import and compare commands, is **not built yet**: build against this text, and tell the Backend Developer if something does not fit.
 
 ## 1. What moves, and what stays
 
@@ -58,9 +56,9 @@ Read from `IslamMob-mobile` and checked against its code again on 28 December 20
 - **Production uses `https` only.** The production server refuses to start unless `ISLAMMOB_PUBLIC_URL` begins with `https://`, and release builds of the app and the panel refuse any other server address. Plain `http` is for development.
 - Inside `/v1` we only **add** fields and routes. Apps ignore fields they don't know. A change that would break a published app goes to `/v2`, and `/v1` stays.
 - Public routes need no sign-in and take no device id, user id, location or contacts.
-- The server stores nothing about app users. The only personal data is the admin's own email. Its request log must not keep IP addresses (to be set when the routes are built). A hosting company may keep its own logs: check when choosing one.
+- The server stores nothing about app users. The only personal data is the admin's own email. It writes no request log, so it keeps no IP addresses. A hosting company may keep its own logs: check when choosing one.
 
-**Errors.** `{"detail": "text"}`. For 422, `detail` is FastAPI's list of the wrong fields. The app treats every error, time-out or unreadable answer the same: "no answer" (downloads have one more rule, section 7).
+**Errors.** `{"detail": "text"}`. For 422, `detail` is a list of the wrong fields, each with `type`, `loc` and `msg` only: what was typed is not sent back. A 500 (for example the database is down) has no JSON. The app treats every error, time-out or unreadable answer the same: "no answer" (downloads have one more rule, section 7).
 
 | Code | Meaning |
 |---|---|
@@ -88,7 +86,7 @@ Built. Is the server up, and which environment is it? Errors: none of its own.
 
 ### `GET /v1/app-settings/{platform}`
 
-**Not built yet.** `platform` is `ios` or `android`. Replaces the `version` documents. Later settings are added to this answer as new fields.
+`platform` is `ios` or `android`: the app asks for its own. Replaces the `version` documents. Later settings are added to this answer as new fields.
 
 ```json
 {"platform": "ios", "latest_version": "3.0.0", "min_supported_version": "2.1.0"}
@@ -148,9 +146,9 @@ For the admin panel only. Every route here except sign-in needs `Authorization: 
 
 ### Sign-in
 
-**Proposed, waits for the founder:** one admin, with an email and a password. A different way of signing in changes only this part: the other routes still take a Bearer token and answer 401.
+Decided by the founder: one admin, with an email and a password made on the server's computer.
 
-- The account is made on the server's computer: `./scripts.sh create-admin` asks for the email and a password of at least 12 characters. Running it again replaces them and ends every sign-in. There is no sign-up or reset page.
+- The account is made on the server's computer: `./scripts.sh create-admin` asks for the email and a password of 12 to 1024 characters. Running it again replaces them and ends every sign-in. There is no sign-up or reset page.
 - The server keeps only a salted hash of the password and of each token.
 - **A token expires 8 hours after sign-in.** Using it does not extend it. An expired or invalid token gets 401, and nothing changes.
 - The panel keeps the token in memory only, so reloading signs out. On 401 it asks to sign in again and keeps what was typed.
@@ -158,19 +156,19 @@ For the admin panel only. Every route here except sign-in needs `Authorization: 
 
 ### `POST /v1/admin/login`
 
-**Not built yet.**
-
 ```json
 {"email": "admin@example.org", "password": "<password>"}
 ```
 
 Answers 200 with `{"token": "<token>", "expires_at": "2026-12-28T20:00:00Z"}`.
 
-Errors: 401 wrong email or password (the same text for both), 422, 429 after 5 wrong tries within 15 minutes (every try is then refused until the 15 minutes pass), 503 no account yet.
+Capitals and outer spaces in the email don't matter.
+
+Errors: 401 wrong email or password (the same text for both), 422, 429 after 5 wrong tries within 15 minutes (every try is then refused until 15 minutes have passed since the first of them; `create-admin` also ends the wait), 503 no account yet.
 
 ### `POST /v1/admin/logout`
 
-**Not built yet.** No body. Ends this token.
+No body. Ends this token.
 
 ```text
 POST /v1/admin/logout   ->   204
@@ -186,7 +184,7 @@ Errors: 401.
 
 ### `GET /v1/admin/app-settings`
 
-**Not built yet.** No body. Both platforms; `null` if not filled in.
+No body. Both platforms; `null` if not filled in.
 
 ```json
 {
@@ -199,13 +197,11 @@ Errors: 401.
 
 ### `PUT /v1/admin/app-settings/{platform}`
 
-**Not built yet.**
-
 ```json
 {"latest_version": "3.0.0", "min_supported_version": "2.1.0", "confirm_min_supported_version": "2.1.0"}
 ```
 
-**A higher minimum forces people to update, so it must be confirmed.** When the minimum is higher than the saved one, or nothing is saved yet, `confirm_min_supported_version` must repeat it. The panel first asks "Is this version in the store? Everyone below it must update.", and sends the field only after yes. Otherwise the field is not needed.
+**A higher minimum forces people to update, so it must be confirmed.** When the minimum is higher than the saved one, or nothing is saved yet, `confirm_min_supported_version` must repeat it. The panel first asks "Is this version in the store? Everyone below it must update.", and sends the field only after yes. Otherwise the field is not needed. Any other field is a 422.
 
 Answers 200 with `platform`, `latest_version`, `min_supported_version` and `updated_at`.
 
@@ -299,7 +295,7 @@ Errors: 401, 409 a change other than `position` to a published or hidden copy, 4
 
 **Not built yet.** Records the result of the Islamic Reviewer's check of the whole copy: id, texts, language, preview, PDF and page lists.
 
-**Proposed, waits for the founder:** the founder records the reviewer's result in the panel. A different answer changes only who may call this route.
+Decided by the founder: the founder records the reviewer's result in the panel.
 
 ```json
 {"revision": 1, "result": "passed", "date": "2026-12-28", "note": ""}
@@ -363,34 +359,39 @@ Errors: 401, 404, 409 it has been published.
 | `app_settings` | `platform` (key), `latest_version`, `min_supported_version`, `updated_at` |
 | `mushafs` | `id` (key), `name`, `description`, `language`, `preview_file`, `pdf_file`, `sorah_to_page_numbers`, `juz_to_page_numbers`, `hidden`, `position`, `revision`, `review_result`, `review_date`, `review_note`, `published_at`, `updated_at` |
 | `files` | `name` (key), `content_type`, `size_bytes`, `created_at` |
-| `admin` | `email`, `password_hash` (part of the proposed sign-in) |
-| `admin_tokens` | `token_hash`, `expires_at` (part of the proposed sign-in) |
+| `admin` | `email`, `password_hash` |
+| `admin_tokens` | `token_hash`, `expires_at` |
+| `login_failures` | `id`, `tried_at` (wrong sign-in tries: only when, nothing about who) |
+
+Built today: `app_settings`, `admin`, `admin_tokens`, `login_failures`. They are made by the files in `migrations/`, which `start` and `create-admin` run.
 
 `state` is not stored. With `published_at` empty a copy is `draft` or `checked` (by `review_result`); otherwise it is `published` or `hidden` (by `hidden`). So **every imported copy gets `published_at`**, the time of the import, hidden ones too, and is locked from the start.
 
 The file contents are in the folder `ISLAMMOB_FILES_DIR`. Development and production each have their own database, folder, admin account and public address, all from the environment. The database has to be backed up together with the folder.
 
-**Proposed, waits for the founder:** the database is a SQLite file on the Mac now, and PostgreSQL before launch. A different answer changes only this paragraph, not the routes.
+Decided by the founder: the database is PostgreSQL, also on the Mac. Its address is `ISLAMMOB_DATABASE_URL` and its password `ISLAMMOB_DATABASE_PASSWORD`. A production server refuses to start without its own database address.
 
 ## 7. When the server is down, and what the phone checks
 
-The app never waits for the server to start or to show prayer times. Time-out for the two JSON routes, and for reading the Firebase list: 5 seconds.
+The app never waits for the server to start or to show prayer times. Time-out for the two JSON routes: 5 seconds.
+
+Decided by the founder: newer app versions **do not read Firebase** for the update check, the Mushaf list or the files. There is no Firebase backup: when the server is down, new downloads wait.
 
 | What | The app uses |
 |---|---|
 | Update check | A fresh answer only. No answer: no popup, nobody is locked out. A saved answer never forces an update |
-| Mushaf list | 1. The server. 2. The last good server list it saved. 3. **Proposed, waits for the founder:** Firestore `quran_prints` ("The Firebase list" below). 4. A message with "Try again" |
+| Mushaf list | 1. The server. 2. The last good server list it saved. 3. A message with "Try again" |
 | A downloaded Mushaf | Works with no server and no internet, after the checks below |
 | A new download | Needs internet and the file's address |
 | Everything else | Inside the app already |
 
 - **Offline, the Mushaf screens show the saved list:** a downloaded Mushaf can be chosen, and a download says that it needs internet. With no saved list: a message and "Try again".
 - **First start always has Skip:** while loading, offline, after an error and with an empty list.
-- A build with no server address set reads versions and the list from Firebase, as today. The checks below still apply.
+- Every build has a server address (section 3).
 
 ### The phone's `id` rule
 
-One rule for every `id`, from the server (`id`) or from Firebase (`fieldName`), **checked before it is used as a file name**. The whole text must match:
+One rule for every `id`, **checked before it is used as a file name**. The whole text must match:
 
 ```text
 ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$
@@ -401,37 +402,21 @@ The stricter rule for new ids (section 5) is the server's business; the app does
 ### What counts as a list
 
 - A **valid** server answer is a 200 whose JSON has a `mushafs` array, and every entry has: an `id` that fits the phone rule and appears once, `name` and `language` as text, `pdf.url`, `pdf.size_bytes` (whole number), `pdf.sha256` (64 of `0-9 a-f`) and both complete page lists with whole numbers. Release builds also require `https` in `pdf.url` and in a `preview_url` that is not `null`.
-- **A valid empty list replaces the saved one.** The app then shows no Mushafs and does not ask Firebase. The chosen, downloaded Mushaf still opens.
+- **A valid empty list replaces the saved one.** The app then shows no Mushafs. The chosen, downloaded Mushaf still opens.
 - **A failed or invalid answer does not replace the saved list** (no connection, time-out, error code, unreadable, one bad entry).
-- Only server answers are saved. A Firebase list is used, not saved.
 - So that sizes are known, the app also asks for the list in the background when the Quran tab opens (once per app run). The reader never waits for it.
-
-### The Firebase list (backup)
-
-**Proposed, waits for the founder** (the same question as step 3 above). A build with no server address reads it in any case.
-
-A document is **bad** when any of these is true:
-- `fieldName` is not text that fits the phone's `id` rule, or another document has the same one (then leave out both);
-- `hidden` is there and is not `true` or `false`;
-- `attachmentLocation` is not text starting with `https://` (in every build);
-- `name_referance` or `language` is not text, or is empty;
-- a page list is incomplete or holds anything but whole numbers.
-
-A bad document is left out and the others are shown. `description` and `previewImage` may be missing: show no text or picture, also when `previewImage` is not `https`. Read each field by checking its type, so that one bad document cannot empty the list.
-
-The read has **failed** on an error, after 5 seconds, or when no usable visible document is left (an empty answer can also mean that nothing was reached). Then: step 4, "Try again", and nothing saved on the phone changes.
 
 ### The size and SHA-256 the phone keeps
 
 The app saves `size_bytes` and `sha256` by `id`, for the chosen Mushaf and for every Mushaf file on the phone:
 - **Write them** when a server list holds the `id` (fresh values replace older ones), and when a download passes.
-- **Never erase them** because a list no longer has the `id`, is empty, failed or came from Firebase. So a wrong file stays blocked after its copy is hidden.
+- **Never erase them** because a list no longer has the `id`, is empty or failed. So a wrong file stays blocked after its copy is hidden.
 
 A Mushaf's values are **known** when the fresh or saved server list has its `id`, or else when the phone has kept them.
 
 ### Page lists of the chosen Mushaf
 
-When a list loads (server or Firebase) and holds the chosen `id` with both page lists complete and in whole numbers, **replace the two saved page lists**. **Keep the last page, the bookmarks and the choice.** Write only those two values: `setQuranCopyInDB` as used today also sets the last page back to 1. Otherwise keep the saved page lists.
+When a list loads and holds the chosen `id` with both page lists complete and in whole numbers, **replace the two saved page lists**. **Keep the last page, the bookmarks and the choice.** Write only those two values: `setQuranCopyInDB` as used today also sets the last page back to 1. Otherwise keep the saved page lists.
 
 ### The Mushaf the user has chosen
 
@@ -451,11 +436,11 @@ On the Mushaf screen and in first start: a downloaded file with a different size
 
 ### Downloads
 
-These rules hold for every Mushaf download, whether the address came from the server or from Firebase.
+These rules hold for every Mushaf download.
 
 1. Download to a temporary name that no `id` can have (such as `.<id>.part`). Give it the name `id` only when the download finished, it opens as a PDF and, when they are known for this `id`, `size_bytes` and `sha256` match. Otherwise delete the temporary file. The old file, if any, stays until then.
 2. A failed download shows a message and "Try again". No data for 30 seconds counts as failed. Cancel just closes.
-3. **Proposed, waits for the founder (part of Firebase as backup).** An address from a saved server list, and our server cannot be reached (no connection, time-out, no data for 30 seconds, or a 5xx answer): read Firestore `quran_prints`, take the usable, visible document ("The Firebase list") whose `fieldName` is the same `id`, and download its `attachmentLocation`. **Keep it only if its size and SHA-256 match the saved server list** (and rule 1 passes). If it does not match, there is no such document, or it fails: rule 2. A 4xx answer means the server was reached: no Firebase; show the message and load the list again.
+3. A 4xx answer for a file: show the message and load the list again, because the address may have changed.
 
 SHA-256 comes from Dart's `crypto` package, already used in `utilities/firebase_manager`.
 
@@ -464,7 +449,7 @@ SHA-256 comes from Dart's `crypto` package, already used in `utilities/firebase_
 Version 2.1.0 reads Firebase and will keep doing so. **Remove, rename or move nothing in Firebase**, including file addresses, and never upload over a file that is there.
 
 1. Build the routes in development.
-2. **Import** (a command). Nothing is copied by hand, and no Firebase key is used:
+2. **Import** (a command, not built yet: until then, a development server's versions are filled in by hand). In the import nothing is copied by hand, and no Firebase key is used:
    - It reads `version/ios`, `version/android` and every `quran_prints` document without signing in, as the app does (Firestore's public web address; the project name comes from the environment).
    - It downloads each PDF from `attachmentLocation` and each preview image from `previewImage`, `https` only, and saves them on the server.
    - It keeps `fieldName` as `id`. `position` is 1, 2, 3 and so on in the order of the Firestore document names, the order 2.1.0 shows. **A missing `hidden` means visible.**
@@ -493,11 +478,11 @@ Only a copy that passed its review goes into Firebase. Type page numbers as numb
 
 In Firebase, always write versions as three single digits (`3.0.0`), and give releases such numbers while 2.1.0 is in use. Check `minSupportedVersion` twice before saving it in the Firebase console: nothing there knows that it forces people to update.
 
-Switching the Firebase reads off is a later decision, taken when 2.1.0 is no longer used.
+Newer versions never read it. Removing the data in Firebase is a later decision, taken when 2.1.0 is no longer used.
 
 ## 9. Open points
 
-- **A downloaded copy with a mistake.** A phone keeps it after it is hidden, and nothing tells the user that a corrected one exists. **Proposed, waits for the founder:** warn and offer the corrected copy. Its fields are added after the answer, as new fields only; until then, do not build it.
+- **A downloaded copy with a mistake.** Decided by the founder: phones remove it and require the corrected copy. Hiding alone does not do that. The fields that tell a phone are designed with the Mushaf routes, as new fields only; until then, do not build it.
 - **2.1.0 keeps its download faults.** The rules of section 7 reach only newer versions.
 - **A file replaced in Firebase in the past** would differ from the imported one. A phone that still has the earlier file is then asked to download again, and cannot read it until it has.
 - **The import is not tried.** The app reads without signing in, so Firestore's public web address should answer too. If it refuses, the import stops and we choose another way.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# The one place that knows where the Python packages are.  ./scripts.sh test | start
+# The one place that knows where the Python packages are.  ./scripts.sh test | start | create-admin
 # Packages live outside the project, one folder per version of the requirements, so every copy of the code shares them.
 set -e
 cd "$(dirname "$0")"
@@ -12,6 +12,9 @@ if [ ! -f "$ENV/ready" ]; then
 fi
 case "$1" in
   test) shift; exec "$ENV/bin/python" -m pytest -q "$@" ;;
-  start) exec "$ENV/bin/python" -m uvicorn app.main:app --reload --port "${PORT:-8000}" ;;
-  *) echo "./scripts.sh test   or   ./scripts.sh start"; exit 1 ;;
+  start)
+    "$ENV/bin/python" -m app.manage migrate
+    exec "$ENV/bin/python" -m uvicorn app.main:app --reload --port "${PORT:-8000}" ;;
+  create-admin) exec "$ENV/bin/python" -m app.manage create-admin ;;
+  *) echo "./scripts.sh test   or   start   or   create-admin"; exit 1 ;;
 esac
