@@ -15,6 +15,9 @@ os.environ.update(
     ISLAMMOB_DATABASE_PASSWORD="",
     ISLAMMOB_PUBLIC_URL="http://localhost:8000",
     ISLAMMOB_ADMIN_ORIGINS="http://localhost:5000",
+    ISLAMMOB_FILES_DIR="/nonexistent/files_test",
+    ISLAMMOB_MAX_UPLOAD_MB="1",
+    ISLAMMOB_FIREBASE_PROJECT="",  # no test may reach a real project
 )
 
 import pytest  # noqa: E402
@@ -27,7 +30,7 @@ from app.settings import settings  # noqa: E402
 
 EMAIL = "admin@example.org"
 PASSWORD = "only-for-the-tests"  # not a real password
-TABLES = ("schema_migrations", "app_settings", "admin", "admin_tokens", "login_failures")
+TABLES = ("schema_migrations", "app_settings", "admin", "admin_tokens", "login_failures", "mushafs", "files")
 
 
 def empty_test_database(db: Database) -> None:
@@ -46,6 +49,7 @@ def empty_test_database(db: Database) -> None:
 def database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     url = TEST_DATABASE or f"sqlite:///{tmp_path}/test.db"
     monkeypatch.setattr(settings, "database_url", url)
+    monkeypatch.setattr(settings, "files_dir", str(tmp_path / "files_test"))
     if TEST_DATABASE:
         with connect() as db:
             empty_test_database(db)  # the same connection that was asked for its name

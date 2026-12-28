@@ -8,22 +8,22 @@ The contract between the server, the phone app and the admin panel. It also says
 |---|---|---|
 | `GET /health` | App, panel | Built |
 | `GET /v1/app-settings/{platform}` | App | Built |
-| `GET /v1/mushafs` | App | Planned |
-| `GET /v1/files/{name}` | App, panel | Planned |
+| `GET /v1/mushafs` | App | Built |
+| `GET /v1/files/{name}` | App, panel | Built |
 | `POST /v1/admin/login` | Panel | Built |
 | `POST /v1/admin/logout` | Panel | Built |
 | `GET /v1/admin/app-settings` | Panel | Built |
 | `PUT /v1/admin/app-settings/{platform}` | Panel | Built |
-| `GET /v1/admin/mushafs` | Panel | Planned |
-| `PUT /v1/admin/mushafs/{id}` | Panel | Planned |
-| `POST /v1/admin/mushafs/{id}/review` | Panel | Planned |
-| `POST /v1/admin/mushafs/{id}/publish` | Panel | Planned |
-| `POST /v1/admin/mushafs/{id}/hide` | Panel | Planned |
-| `POST /v1/admin/mushafs/{id}/withdraw` | Panel | Planned |
-| `DELETE /v1/admin/mushafs/{id}` | Panel | Planned |
-| `POST /v1/admin/files` | Panel | Planned |
+| `GET /v1/admin/mushafs` | Panel | Built |
+| `PUT /v1/admin/mushafs/{id}` | Panel | Built |
+| `POST /v1/admin/mushafs/{id}/review` | Panel | Built |
+| `POST /v1/admin/mushafs/{id}/publish` | Panel | Built |
+| `POST /v1/admin/mushafs/{id}/hide` | Panel | Built |
+| `POST /v1/admin/mushafs/{id}/withdraw` | Panel | Built |
+| `DELETE /v1/admin/mushafs/{id}` | Panel | Built |
+| `POST /v1/admin/files` | Panel | Built |
 
-The commands `./scripts.sh start` and `create-admin` are built. The import and compare commands (section 8) are planned.
+The commands `./scripts.sh start`, `create-admin`, `import` and `compare` are built (the last two: section 8).
 
 ## 1. What moves, and what stays
 
@@ -78,15 +78,16 @@ Read from `IslamMob-mobile` and checked against its code again on 28 December 20
 - **Production uses `https` only.** The production server refuses to start unless `ISLAMMOB_PUBLIC_URL` begins with `https://`, and release builds of the app and the panel refuse any other server address. Plain `http` is for development.
 - Inside `/v1` we only **add** fields and routes. Apps ignore fields they don't know. A change that would break a published app goes to `/v2`, and `/v1` stays.
 - Public routes need no sign-in and take no device id, user id, location or contacts.
-- **Update, Mushaf list and admin answers are never cached:** every answer under `/v1/app-settings`, `/v1/mushafs` (not built yet) and `/v1/admin` carries `Cache-Control: no-store`, errors too (not a 500, which has nothing to keep).
-- A request body over **64 KB** is refused with 413. The file upload (not built) will have its own limit.
-- **Development and production never share data.** A development server refuses to start unless its database name ends in `_dev` or `_test`; a production server refuses one that does, and any address that is not `https`.
+- **Update, Mushaf list and admin answers are never cached:** every answer under `/v1/app-settings`, `/v1/mushafs` and `/v1/admin` carries `Cache-Control: no-store`, errors too (not a 500, which has nothing to keep).
+- A request body over **64 KB** is refused with 413. Only the file upload takes more (`POST /v1/admin/files`).
+- **Development and production never share data.** A development server refuses to start unless its database name and its files folder end in `_dev` or `_test`; a production server refuses names that do, and any address that is not `https`.
 - The server stores nothing about app users. The only personal data is the admin's own email. It writes no request log, so it keeps no IP addresses. A hosting company may keep its own logs: check when choosing one.
 
 **Errors.** `{"detail": "text"}`. For 422, `detail` is a list of the wrong fields, each with `type`, `loc` and `msg` only: what was typed is not sent back. A 500 (for example the database is down) has no JSON. The app treats every error, time-out or unreadable answer the same: "no answer" (downloads have one more rule, section 7).
 
 | Code | Meaning |
 |---|---|
+| 400 | A file upload was cut off. Nothing is kept |
 | 401 | Sign-in token missing, wrong or expired. At sign-in: wrong email or password |
 | 404 | Not found, or not filled in yet |
 | 409 | The change needs a confirmation, is not allowed, or was made from an old `revision`. Nothing changes |
@@ -125,7 +126,7 @@ Errors: 404 not filled in yet, 422 unknown platform.
 
 ### `GET /v1/mushafs`
 
-**Not built yet.** `mushafs`: the visible Mushafs, in the order to show them. `withdrawn`: every copy that had a mistake, which phones must remove (section 7). The page lists are shortened here; real answers hold all 114 and all 30.
+`mushafs`: the visible Mushafs, in the order to show them. `withdrawn`: every copy that had a mistake, which phones must remove (section 7). The page lists are shortened here; real answers hold all 114 and all 30.
 
 Every field below is always there, and both arrays may be empty. Only imported copies can have `description: ""` or `preview_url: null`: show no text or no picture.
 
@@ -176,19 +177,21 @@ With nothing to show: `{"mushafs": [], "withdrawn": []}`. Errors: none of its ow
 
 ### `GET /v1/files/{name}`
 
-**Not built yet.** `name` is the file's SHA-256 and its ending (`pdf`, `jpg`, `png`, `webp`).
+`name` is the file's SHA-256 and its ending (`pdf`, `jpg`, `png`, `webp`).
 
 ```text
 GET /v1/files/<sha256>.pdf
 Range: bytes=1048576-
 ```
 
-- Answers with the file (200), or with the asked part (206), so a download can continue.
+- Answers with the file (200), or with the asked part (206), so a download can continue. The answer says its `Content-Type`, `Content-Length`, `Accept-Ranges: bytes` and `ETag` (the SHA-256 in quotes); a part also says `Content-Range`.
+- One range at a time: `bytes=a-b`, `bytes=a-` or `bytes=-n`. Several ranges, or a header the server cannot read, get the whole file (200). The same with an `If-Range` that is not this `ETag`.
+- A file that is missing or cut short on the server's disk is never sent (404).
 - A file never changes under its name, so it may be cached for ever. A corrected file gets a new address.
 - **A file that only withdrawn copies use is no longer served** (404). A file that another copy also uses, or that no copy uses yet, is served.
 - Full addresses are built from `ISLAMMOB_PUBLIC_URL`, never from the request.
 
-Errors: 404 unknown or withdrawn file, 416 bad range.
+Errors: 404 unknown or withdrawn file, 416 the asked part begins after the end of the file.
 
 ```json
 {"detail": "Not found"}
@@ -288,7 +291,7 @@ Decided by the founder: phones remove it and require the corrected copy.
 
 ### `GET /v1/admin/mushafs`
 
-**Not built yet.** No body. Every copy, withdrawn ones too, in `position` order. Each has the fields of a `mushafs` entry of the public list, and `preview_file` (`null` when `preview_url` is), `pdf_file`, `position`, `hidden`, `state`, `revision`, `review` (`null` until recorded), `published_at` (first publication; for an imported copy, the time of the import; `null` if never), `withdrawn_at`, `replaced_by` and `replacement_coming` (all three `null` unless withdrawn; a withdrawn copy can have `replaced_by: null`) and `updated_at`. This is **the copy object** that the routes below answer with. Page lists are shortened here.
+No body. Every copy, withdrawn ones too, in `position` order. Each has the fields of a `mushafs` entry of the public list, and `preview_file` (`null` when `preview_url` is), `pdf_file`, `position`, `hidden`, `state`, `revision`, `review` (`null` until recorded), `published_at` (first publication; for an imported copy, the time of the import; `null` if never), `withdrawn_at`, `replaced_by` and `replacement_coming` (all three `null` unless withdrawn; a withdrawn copy can have `replaced_by: null`) and `updated_at`. This is **the copy object** that the routes below answer with. Page lists are shortened here.
 
 ```text
 GET /v1/admin/mushafs
@@ -327,7 +330,7 @@ Errors: 401.
 
 ### `PUT /v1/admin/mushafs/{id}`
 
-**Not built yet.** Creates (201) or replaces (200) one copy, and answers with the copy object. Upload its files first. The panel checks the list before creating, so that an existing copy is not replaced by mistake.
+Creates (201) or replaces (200) one copy, and answers with the copy object. Upload its files first. The panel checks the list before creating, so that an existing copy is not replaced by mistake.
 
 ```json
 {
@@ -362,11 +365,11 @@ One exception: a value equal to the saved one is always accepted, also an import
 - Pages are whole numbers, 1 or higher, never going backwards: `"2"` and `2.0` are refused, because they can crash the app's Quran navigation. (The example is shortened and would be refused.)
 - On a copy never published, any change except `position` removes its review: it is `draft` again. Sending what is already saved changes nothing.
 
-Errors: 401, 409 a change other than `position` to a published, hidden or withdrawn copy, 422 also for an unknown file name or a wrong file type.
+Errors: 401, 409 a change other than `position` to a published, hidden or withdrawn copy, or the copy was changed by another request at the same moment (review, publish, withdraw and delete can answer this too: load the list again), 422 also for an unknown file name or a wrong file type.
 
 ### `POST /v1/admin/mushafs/{id}/review`
 
-**Not built yet.** Records the result of the Islamic Reviewer's check of the whole copy: id, texts, language, preview, PDF and page lists.
+Records the result of the Islamic Reviewer's check of the whole copy: id, texts, language, preview, PDF and page lists.
 
 Decided by the founder: the founder records the reviewer's result in the panel. Without a `passed` result the copy cannot be published.
 
@@ -418,7 +421,7 @@ Errors: 401, 404, 409 old `revision`, the copy is withdrawn, or it is published 
 
 ### `POST /v1/admin/mushafs/{id}/publish`
 
-**Not built yet.** Shows a copy to phones, for the first time or again.
+Shows a copy to phones, for the first time or again.
 
 The usual request:
 
@@ -470,7 +473,7 @@ Errors: 401, 404, 409 old `revision`, the copy is withdrawn, the last review is 
 
 ### `POST /v1/admin/mushafs/{id}/hide`
 
-**Not built yet.** No body. Takes a published copy out of the public list. **Phones that downloaded it keep it:** for a mistake in the Quran, use withdraw.
+No body. Takes a published copy out of the public list. **Phones that downloaded it keep it:** for a mistake in the Quran, use withdraw.
 
 ```text
 POST /v1/admin/mushafs/example_mushaf/hide   ->   200, the copy object (state "hidden")
@@ -484,7 +487,7 @@ Errors: 401, 404, 409 never published.
 
 ### `POST /v1/admin/mushafs/{id}/withdraw`
 
-**Not built yet.** Marks a copy that was published (`published` or `hidden`) as having a mistake. It leaves the public list, and **every phone that learns of it removes its file**. It cannot be undone. The panel first asks "Phones will delete this Quran copy. This cannot be undone."
+Marks a copy that was published (`published` or `hidden`) as having a mistake. It leaves the public list, and **every phone that learns of it removes its file**. It cannot be undone. The panel first asks "Phones will delete this Quran copy. This cannot be undone."
 
 ```text
 POST /v1/admin/mushafs/old_mushaf/withdraw
@@ -536,7 +539,7 @@ Errors: 401, 404, 409 old `revision`, never published, `confirm_id` is not this 
 
 ### `DELETE /v1/admin/mushafs/{id}`
 
-**Not built yet.** No body. Removes a copy that was **never published** (`draft` or `checked`). Its uploaded files stay.
+No body. Removes a copy that was **never published** (`draft` or `checked`). Its uploaded files stay.
 
 ```text
 DELETE /v1/admin/mushafs/example_mushaf   ->   204
@@ -546,13 +549,13 @@ Errors: 401, 404, 409 it has been published.
 
 ### `POST /v1/admin/files`
 
-**Not built yet.** The body is the file itself (not a form), with `Content-Type` `application/pdf`, `image/jpeg`, `image/png` or `image/webp`. The server checks that the content matches the type. Size limit: `ISLAMMOB_MAX_UPLOAD_MB`. The answer:
+The body is the file itself (not a form), with `Content-Type` `application/pdf`, `image/jpeg`, `image/png` or `image/webp`. The server checks that the content begins as that type does (not that the whole file is sound: that is part of the reviewer's check). Size limit: `ISLAMMOB_MAX_UPLOAD_MB`, 500 if not set. The sign-in, the type and the announced size are checked before the body is read. Until the panel exists, a file can be uploaded on `/docs`. The answer:
 
 ```json
 {"name": "<sha256>.pdf", "url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"}
 ```
 
-201 for a new file, 200 if the same file is already there. Errors: 401, 413, 415.
+201 for a new file, 200 if the same file is already there (sending it again also repairs a lost or damaged one). Errors: 400 cut off, 401, 413, 415.
 
 ## 6. Data on the server
 
@@ -565,11 +568,11 @@ Errors: 401, 404, 409 it has been published.
 | `admin_tokens` | `token_hash`, `expires_at` |
 | `login_failures` | `id`, `tried_at` (wrong sign-in tries: only when, nothing about who) |
 
-Built today: `app_settings`, `admin`, `admin_tokens`, `login_failures`. They are made by the files in `migrations/`, which `start` and `create-admin` run.
+The tables are made by the files in `migrations/`, which `start` and `create-admin` run.
 
 `state` is not stored. With `withdrawn_at` filled a copy is `withdrawn`. Else with `published_at` empty it is `draft` or `checked` (by `review_result`); otherwise it is `published` or `hidden` (by `hidden`). So **every imported copy gets `published_at`**, the time of the import, hidden ones too, and is locked from the start.
 
-The file contents are in the folder `ISLAMMOB_FILES_DIR`. Development and production each have their own database, folder, admin account and public address, all from the environment. The database has to be backed up together with the folder.
+The file contents are in the folder `ISLAMMOB_FILES_DIR` (development, if not set: `~/IslamMob-data/files_dev`; production has to set it). Development and production each have their own database, folder, admin account and public address, all from the environment. The database has to be backed up together with the folder. No route deletes a file.
 
 Decided by the founder: install PostgreSQL on the Mac now and keep the data in it. The database address is `ISLAMMOB_DATABASE_URL`. **The password goes in `ISLAMMOB_DATABASE_PASSWORD`, never in the address.** The server does not check this, so whoever sets it up must. A production server refuses to start without its own database address.
 
@@ -667,7 +670,7 @@ SHA-256 comes from Dart's `crypto` package, already used in `utilities/firebase_
 Version 2.1.0 reads Firebase and will keep doing so. **Remove, rename or move nothing in Firebase**, including file addresses, and never upload over a file that is there.
 
 1. Build the routes in development.
-2. **Import** (a command, not built yet: until then, a development server's versions are filled in by hand). In the import nothing is copied by hand, and no Firebase key is used:
+2. **Import** (`./scripts.sh import`, built: see "Running the import" below). In the import nothing is copied by hand, and no Firebase key is used:
    - It reads `version/ios`, `version/android` and every `quran_prints` document without signing in, as the app does (Firestore's public web address; the project name comes from the environment).
    - It downloads each PDF from `attachmentLocation` and each preview image from `previewImage`, `https` only, and saves them on the server.
    - It keeps `fieldName` as `id`. `position` is 1, 2, 3 and so on in the order of the Firestore document names, the order 2.1.0 shows. **A missing `hidden` means visible.**
@@ -710,11 +713,22 @@ In Firebase, always write versions as three single digits (`3.0.0`), and give re
 
 Newer versions never read it. Removing the data in Firebase is a later decision, taken when 2.1.0 is no longer used.
 
+### Running the import and the comparison
+
+Both run on the server's computer and need one setting in `.env`: `ISLAMMOB_FIREBASE_PROJECT`, the Project ID shown in the Firebase console. They read only `version/ios`, `version/android`, `quran_prints` and the files those documents point to, and write nothing to Firebase. A file's address is never printed: it can hold a download token.
+
+- Run the import **before** adding any copy by hand: only a server with no copy at all publishes what 2.1.0 shows.
+- A file address must be `https`, and so must every redirect. A download that breaks off is tried 3 times. The content, not the label Firebase gives it, decides the file's type. Files over `ISLAMMOB_MAX_UPLOAD_MB` are refused.
+- Nothing is saved when Firebase cannot be read, when the `quran_prints` list is empty (most likely the wrong project), or in the two cases of step 2.
+- A `version` document that is missing or not valid is named and does not make the import fail. A platform already filled in on the server is left as it is.
+- Exit code 0: finished. 1: something was not imported, and the lines above say what and why.
+- The comparison also compares the two app settings (`version/ios: …`, `version/android: …`), so versions filled in by hand to try something out show as differences. Missing or not valid on both sides is no difference.
+
 ## 9. Open points
 
 - **2.1.0 keeps its download faults, and any wrong copy.** The rules of section 7 reach only newer versions.
 - **A file replaced in Firebase in the past** would differ from the imported one. A phone that still has the earlier file is then asked to download again, and cannot read it until it has.
-- **The import is not tried.** The app reads without signing in, so Firestore's public web address should answer too. If it refuses, the import stops and we choose another way.
+- **The import has only been tried against a stand-in for Firebase.** The app reads without signing in, so Firestore's public web address should answer too. If it refuses, the import stops and we choose another way.
 - **Firebase security rules were not seen.** If strangers can write to `version` or `quran_prints`, they could force every user to update, or point the app to a changed Quran file. The founder's answer: serve these from our server and stop using Firebase for them. Newer versions do; **2.1.0 phones stay exposed** as long as they are used.
 - The real values of `fieldName` and the page lists are unknown until the import runs. The rules in section 5 are checked against them first.
 - Downloads of large PDFs cost bandwidth. That belongs in the choice of host.

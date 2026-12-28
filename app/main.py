@@ -5,7 +5,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app import app_settings, auth
+from app import app_settings, auth, files, mushafs
 from app.guards import Guards
 from app.settings import settings
 
@@ -35,6 +35,10 @@ async def wrong_fields(request: Request, error: RequestValidationError) -> JSONR
 app.include_router(app_settings.public)
 app.include_router(auth.router)
 app.include_router(app_settings.admin)
+app.include_router(mushafs.public)
+app.include_router(mushafs.admin)
+app.include_router(files.public)
+app.include_router(files.admin)
 
 
 @app.get("/health")

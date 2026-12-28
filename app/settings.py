@@ -1,17 +1,18 @@
 """Everything that differs between development and production comes from the environment. No secrets in the code."""
 
 import re
+from pathlib import Path
 from typing import Literal
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
-from pydantic import SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # What a browser sends as its origin: no path, no last slash, and never "any" (*).
 ORIGIN = re.compile(r"https?://[^/\s*?#]+")
-# Databases for development and tests end so. The production database never does.
-PRACTICE_DATABASES = ("_dev", "_test")
+# Databases and file folders for development and tests end so. The production ones never do.
+PRACTICE_NAMES = ("_dev", "_test")
 
 
 class Settings(BaseSettings):
@@ -25,6 +26,14 @@ class Settings(BaseSettings):
     database_password: SecretStr = SecretStr("")
     public_url: str = "http://localhost:8000"
     admin_origins: str = ""  # browser addresses of the admin panel, separated by commas
+    files_dir: str = "~/IslamMob-data/files_dev"  # the contents of uploaded files
+    max_upload_mb: int = Field(500, ge=1)
+    # The project the import and the comparison read. It becomes part of a web address, so only its own letters.
+    firebase_project: str = Field("", pattern=r"^[a-z0-9-]*$")
+
+    @property
+    def files_path(self) -> Path:
+        return Path(self.files_dir).expanduser()
 
     @property
     def admin_origin_list(self) -> list[str]:
@@ -50,11 +59,17 @@ class Settings(BaseSettings):
             except psycopg.Error:
                 # The driver's own text can quote the password.
                 raise ValueError("ISLAMMOB_DATABASE_URL is not a PostgreSQL address") from None
-            if not name or name.endswith(PRACTICE_DATABASES) == production:
+            if not name or name.endswith(PRACTICE_NAMES) == production:
                 raise ValueError(
                     "ISLAMMOB_DATABASE_URL must name its database: ending in _dev or _test in development, "
                     "and in neither in production"
                 )
+        # A folder written without its full path would move with the place the server is started from.
+        if not self.files_path.is_absolute() or self.files_path.name.endswith(PRACTICE_NAMES) == production:
+            raise ValueError(
+                "ISLAMMOB_FILES_DIR is the full path of a folder (or begins with ~): ending in _dev or _test in "
+                "development, and in neither in production"
+            )
         return self
 
 
