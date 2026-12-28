@@ -105,6 +105,8 @@ No sign-in. None of them takes a request body.
 
 Built. Is the server up, and which environment is it? Errors: none of its own.
 
+**From a browser** (the admin panel): only a page at an address listed in `ISLAMMOB_ADMIN_ORIGINS` can read the answer (CORS). Development: `http://localhost:8100`, exactly as written, so open the panel under `localhost`, not `127.0.0.1`.
+
 ```json
 {"status": "ok", "environment": "development"}
 ```

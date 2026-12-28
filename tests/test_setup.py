@@ -77,6 +77,11 @@ def test_development_accepts_its_own_databases() -> None:
     assert two.admin_origin_list == ["http://localhost:8100", "http://192.168.1.5:8100"]
 
 
+def test_the_example_file_lists_the_panel_of_development(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ISLAMMOB_ADMIN_ORIGINS")  # the environment would win over the file
+    assert Settings(_env_file=ROOT / ".env.example").admin_origin_list == ["http://localhost:8100"]
+
+
 def test_a_mistyped_database_address_never_prints_its_password() -> None:
     with pytest.raises(ValueError) as refused:
         development(database_url=f"postgresql://app:{SECRET}%zz@db/islammob_dev")
@@ -168,7 +173,10 @@ def test_the_real_commands_from_account_to_answer(database: str, tmp_path: Path)
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
-    environment = {**os.environ, "ISLAMMOB_DATABASE_URL": database, "PORT": str(port)}
+    panel = "http://localhost:8100"
+    environment = {
+        **os.environ, "ISLAMMOB_DATABASE_URL": database, "ISLAMMOB_ADMIN_ORIGINS": panel, "PORT": str(port)
+    }
     password = "only-for-this-test"
 
     # A new session has no terminal, so the command reads the answers from its input.
@@ -193,6 +201,10 @@ def test_the_real_commands_from_account_to_answer(database: str, tmp_path: Path)
                     except httpx.TransportError:
                         assert server.poll() is None, log.read_text()
                         time.sleep(0.1)
+                read = client.get("/health", headers={"Origin": panel})
+                assert read.headers["access-control-allow-origin"] == panel
+                refused = client.get("/health", headers={"Origin": "https://evil.example"})
+                assert "access-control-allow-origin" not in refused.headers
                 token = client.post(
                     "/v1/admin/login", json={"email": "admin@example.org", "password": password}
                 ).json()["token"]
