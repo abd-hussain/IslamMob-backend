@@ -56,6 +56,9 @@ Read from `IslamMob-mobile` and checked against its code again on 28 December 20
 - **Production uses `https` only.** The production server refuses to start unless `ISLAMMOB_PUBLIC_URL` begins with `https://`, and release builds of the app and the panel refuse any other server address. Plain `http` is for development.
 - Inside `/v1` we only **add** fields and routes. Apps ignore fields they don't know. A change that would break a published app goes to `/v2`, and `/v1` stays.
 - Public routes need no sign-in and take no device id, user id, location or contacts.
+- **Update and admin answers are never cached:** every answer under `/v1/app-settings` and `/v1/admin` carries `Cache-Control: no-store`, errors too (not a 500, which has nothing to keep).
+- A request body over **64 KB** is refused with 413. The file upload (not built) will have its own limit.
+- **Development and production never share data.** A development server refuses to start unless its database name ends in `_dev` or `_test`; a production server refuses one that does, and any address that is not `https`.
 - The server stores nothing about app users. The only personal data is the admin's own email. It writes no request log, so it keeps no IP addresses. A hosting company may keep its own logs: check when choosing one.
 
 **Errors.** `{"detail": "text"}`. For 422, `detail` is a list of the wrong fields, each with `type`, `loc` and `msg` only: what was typed is not sent back. A 500 (for example the database is down) has no JSON. The app treats every error, time-out or unreadable answer the same: "no answer" (downloads have one more rule, section 7).
@@ -65,7 +68,7 @@ Read from `IslamMob-mobile` and checked against its code again on 28 December 20
 | 401 | Sign-in token missing, wrong or expired. At sign-in: wrong email or password |
 | 404 | Not found, or not filled in yet |
 | 409 | The change needs a confirmation, is not allowed, or was made from an old `revision`. Nothing changes |
-| 413 | File too large |
+| 413 | The request body or file is too large |
 | 415 | File type not allowed, or the content does not match it |
 | 416 | The asked byte range does not exist |
 | 422 | A field is missing or wrong |
@@ -149,8 +152,8 @@ For the admin panel only. Every route here except sign-in needs `Authorization: 
 Decided by the founder: one admin, with an email and a password made on the server's computer.
 
 - The account is made on the server's computer: `./scripts.sh create-admin` asks for the email and a password of 12 to 1024 characters. Running it again replaces them and ends every sign-in. There is no sign-up or reset page.
-- The server keeps only a salted hash of the password and of each token.
-- **A token expires 8 hours after sign-in.** Using it does not extend it. An expired or invalid token gets 401, and nothing changes.
+- The server never keeps the password or a token itself. It keeps a salted scrypt hash of the password, and a plain SHA-256 hash of each token (a token is 32 random bytes, so it needs no salt).
+- **A token expires 8 hours after sign-in.** Using it does not extend it. `logout` ends it sooner, and `create-admin` ends all of them; a sign-in still on its way when the account is replaced gets 401. An expired or invalid token gets 401, and nothing changes.
 - The panel keeps the token in memory only, so reloading signs out. On 401 it asks to sign in again and keeps what was typed.
 - Development on the Mac is plain `http`, so others on the same network can read the password and the token. Use a password made only for development, and open the server to the local network only on a trusted Wi-Fi. Sign-in is reviewed again before the server is reachable from the internet.
 
@@ -162,7 +165,7 @@ Decided by the founder: one admin, with an email and a password made on the serv
 
 Answers 200 with `{"token": "<token>", "expires_at": "2026-12-28T20:00:00Z"}`.
 
-Capitals and outer spaces in the email don't matter.
+Capitals and outer spaces in the email don't matter. Both fields are required and not empty; any other field is a 422.
 
 Errors: 401 wrong email or password (the same text for both), 422, 429 after 5 wrong tries within 15 minutes (every try is then refused until 15 minutes have passed since the first of them; `create-admin` also ends the wait), 503 no account yet.
 
@@ -201,7 +204,7 @@ Errors: 401.
 {"latest_version": "3.0.0", "min_supported_version": "2.1.0", "confirm_min_supported_version": "2.1.0"}
 ```
 
-**A higher minimum forces people to update, so it must be confirmed.** When the minimum is higher than the saved one, or nothing is saved yet, `confirm_min_supported_version` must repeat it. The panel first asks "Is this version in the store? Everyone below it must update.", and sends the field only after yes. Otherwise the field is not needed. Any other field is a 422.
+**A higher minimum forces people to update, so it must be confirmed.** When the minimum is higher than the saved one, or nothing is saved yet, `confirm_min_supported_version` must repeat it. The panel first asks "Is this version in the store? Everyone below it must update.", and sends the field only after yes. Otherwise the field is not needed (leave it out or send `null`; if sent, it is written like a version). Any other field is a 422. Two saves at the same moment cannot get round the confirmation: the minimum is compared with the one saved at the instant of writing.
 
 Answers 200 with `platform`, `latest_version`, `min_supported_version` and `updated_at`.
 
@@ -379,7 +382,7 @@ Decided by the founder: newer app versions **do not read Firebase** for the upda
 
 | What | The app uses |
 |---|---|
-| Update check | A fresh answer only. No answer: no popup, nobody is locked out. A saved answer never forces an update |
+| Update check | A fresh answer only (the app uses no HTTP cache for it). No answer: no popup, nobody is locked out. A saved answer never forces an update |
 | Mushaf list | 1. The server. 2. The last good server list it saved. 3. A message with "Try again" |
 | A downloaded Mushaf | Works with no server and no internet, after the checks below |
 | A new download | Needs internet and the file's address |

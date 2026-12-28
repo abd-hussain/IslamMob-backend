@@ -1,6 +1,6 @@
 # IslamMob backend
 
-FastAPI server for the IslamMob phone app and its admin panel. It needs Python 3 and PostgreSQL.
+FastAPI server for the IslamMob phone app and its admin panel. It needs **Python 3.11 or newer** (the `python3` that runs in your terminal; the one that comes with macOS tools can be older) and PostgreSQL.
 
 ## Once on a new computer
 
@@ -23,9 +23,18 @@ Then open http://localhost:8000/docs. The first start installs the packages, cre
 ./scripts.sh test
 ```
 
-The tests use a throwaway SQLite file and never touch your database. The check on GitHub runs them on PostgreSQL (`ISLAMMOB_TEST_DATABASE_URL`, a database whose name ends in `_test`, which is emptied).
+The tests use a throwaway SQLite file and never touch your database. The check on GitHub runs them on PostgreSQL (`ISLAMMOB_TEST_DATABASE_URL`). That database is emptied, so the database that really opens must have a name ending in `_test`.
+
+`./scripts.sh check` analyses the code (ruff) and builds the server with only the packages it needs. GitHub runs `check` and `test` with Python 3.11 and 3.14.
 
 To try the server without PostgreSQL, set `ISLAMMOB_DATABASE_URL=sqlite:///try.db` in `.env`.
+
+## Development and production
+
+Each has its own settings and its own database. The server refuses to start when they are mixed up:
+
+- A development database has a name ending in `_dev` or `_test`; the production database never does.
+- Production needs `https://` for its own address and for the admin panel's.
 
 ## Rules
 

@@ -2,12 +2,13 @@
 
 import hashlib
 import hmac
+import re
 import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app import clock
 from app.db import connect
@@ -50,12 +51,12 @@ def _clean_email(email: str) -> str:
 def create_admin(email: str, password: str) -> None:
     """Makes the account, or replaces it. Every sign-in ends."""
     email = _clean_email(email)
-    if "@" not in email or len(email) > 254:
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+", email) or len(email) > 254:
         raise ValueError("That is not an email address.")
     if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
         raise ValueError(f"The password needs at least {MIN_PASSWORD} characters (at most {MAX_PASSWORD}).")
     with connect() as db:
-        db.execute("DELETE FROM admin")
+        db.execute("DELETE FROM admin")  # must stay first: see login
         db.execute("DELETE FROM admin_tokens")
         db.execute("DELETE FROM login_failures")
         db.execute(
@@ -66,8 +67,10 @@ def create_admin(email: str, password: str) -> None:
 
 
 class Login(BaseModel):
-    email: str = Field(max_length=254)
-    password: str = Field(max_length=MAX_PASSWORD)
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=1, max_length=254)
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD)
 
 
 class Token(BaseModel):
@@ -107,6 +110,15 @@ def login(body: Login) -> Token:
     token = secrets.token_urlsafe(32)
     expires_at = clock.stamp(now + SESSION)
     with connect() as db:
+        # The account may have been replaced while the password was checked. This changes nothing, but it
+        # finds the account only if it is still the same one, and holds it until the token is saved.
+        # create_admin deletes the account first, so it waits for that and then removes this token too.
+        same_account = db.execute(
+            "UPDATE admin SET password_hash = password_hash WHERE password_hash = :password_hash",
+            password_hash=admin["password_hash"],
+        ).rowcount
+        if not same_account:
+            raise HTTPException(401, "Wrong email or password")
         db.execute("DELETE FROM login_failures WHERE id = :id", id=attempt)
         db.execute("DELETE FROM admin_tokens WHERE expires_at <= :now", now=clock.stamp(now))
         db.execute(

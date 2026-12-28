@@ -1,7 +1,7 @@
 """Every test gets an empty database of its own, never the development one.
 
 It is a SQLite file, or the PostgreSQL database named by ISLAMMOB_TEST_DATABASE_URL (the check on GitHub does
-that). That database is emptied before every test, so its name must end in _test.
+that). That database is emptied before every test, so the name of the database that opens must end in _test.
 """
 
 import os
@@ -21,12 +21,25 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.auth import create_admin  # noqa: E402
-from app.db import connect, migrate  # noqa: E402
+from app.db import Database, connect, migrate  # noqa: E402
 from app.main import app  # noqa: E402
 from app.settings import settings  # noqa: E402
 
 EMAIL = "admin@example.org"
 PASSWORD = "only-for-the-tests"  # not a real password
+TABLES = ("schema_migrations", "app_settings", "admin", "admin_tokens", "login_failures")
+
+
+def empty_test_database(db: Database) -> None:
+    """Drops the tables, but only after the database itself has said that it is a test database.
+
+    The address can mislead: `.../islammob_dev?application_name=x_test` ends in _test and opens islammob_dev.
+    """
+    name = db.one("SELECT current_database() AS name")["name"]
+    if not name.endswith("_test"):
+        raise RuntimeError(f'Refusing to empty the database "{name}": a test database is named ..._test')
+    for table in TABLES:
+        db.execute(f"DROP TABLE IF EXISTS {table}")
 
 
 @pytest.fixture(autouse=True)
@@ -34,10 +47,8 @@ def database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     url = TEST_DATABASE or f"sqlite:///{tmp_path}/test.db"
     monkeypatch.setattr(settings, "database_url", url)
     if TEST_DATABASE:
-        assert TEST_DATABASE.rsplit("/", 1)[-1].endswith("_test"), "the test database is emptied: name it ..._test"
         with connect() as db:
-            for table in ("schema_migrations", "app_settings", "admin", "admin_tokens", "login_failures"):
-                db.execute(f"DROP TABLE IF EXISTS {table}")
+            empty_test_database(db)  # the same connection that was asked for its name
     migrate()
     return url
 

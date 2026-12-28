@@ -11,6 +11,11 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Python the server supports, and the one on the founder's Mac.
+        python: ["3.11", "3.14"]
     services:
       postgres:
         image: postgres:17
@@ -27,5 +32,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
-      - run: ./scripts.sh test
+          python-version: ${{ matrix.python }}
+      - name: Analyse and build
+        run: ./scripts.sh check
+      - name: Test on PostgreSQL
+        run: ./scripts.sh test

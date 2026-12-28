@@ -5,35 +5,129 @@ import signal
 import socket
 import subprocess
 import time
+import traceback
 from pathlib import Path
 
 import httpx
 import psycopg
 import pytest
 
-from app.db import Database, migrate
+from app.db import Database, connect, migrate
 from app.manage import why_the_database_failed
 from app.settings import Settings
+from tests.conftest import TABLES, TEST_DATABASE, empty_test_database
 
 ROOT = Path(__file__).parent.parent
 SECRET = "not-a-real-db-password"
 
 
 def production(**values: str) -> Settings:
-    return Settings(_env_file=None, environment="production", database_password=SECRET, **values)
+    return Settings(
+        _env_file=None, environment="production", database_password=SECRET, **{"admin_origins": "", **values}
+    )
+
+
+def development(**values: str) -> Settings:
+    return Settings(_env_file=None, environment="development", **values)
+
+
+API = "https://api.example.org"
+LIVE = "postgresql://app@db/islammob"
 
 
 @pytest.mark.parametrize(
     "values",
     [
-        {"public_url": "http://api.example.org", "database_url": "postgresql://app@db/islammob"},
-        {"public_url": "https://api.example.org", "database_url": "sqlite:///x.db"},
+        {"public_url": "http://api.example.org", "database_url": LIVE},
+        {"public_url": API, "database_url": "sqlite:///x.db"},
+        {"public_url": API, "database_url": "postgresql://app@db/islammob_dev"},
+        {"public_url": API, "database_url": "postgresql://app@db/islammob_test"},
+        {"public_url": API, "database_url": f"{LIVE}?dbname=islammob_dev"},  # the later name wins
+        {"public_url": API, "database_url": "postgresql://app@db"},  # no name: the server would choose one
+        {"public_url": API, "database_url": LIVE, "admin_origins": "http://localhost:8100"},
+        {"public_url": API, "database_url": LIVE, "admin_origins": "*"},
     ],
 )
 def test_production_refuses_unsafe_settings_without_printing_the_password(values: dict) -> None:
     with pytest.raises(ValueError) as refused:
         production(**values)
     assert SECRET not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"database_url": LIVE},
+        {"database_url": "postgresql://app@db/islammob_dev?dbname=islammob"},
+        {"database_url": "postgresql://app@db"},
+        {"admin_origins": "*"},
+        {"admin_origins": "http://localhost:8100/"},  # a browser never sends the last slash
+        {"admin_origins": "localhost:8100"},
+    ],
+)
+def test_development_refuses_the_production_database_and_wrong_origins(values: dict) -> None:
+    with pytest.raises(ValueError):
+        development(**values)
+
+
+def test_development_accepts_its_own_databases() -> None:
+    for url in ("postgresql://app@db/islammob_dev", "postgresql://app@db/x_test", "sqlite:///try.db"):
+        assert development(database_url=url).database_url == url
+    two = development(admin_origins="http://localhost:8100, http://192.168.1.5:8100,")
+    assert two.admin_origin_list == ["http://localhost:8100", "http://192.168.1.5:8100"]
+
+
+def test_a_mistyped_database_address_never_prints_its_password() -> None:
+    with pytest.raises(ValueError) as refused:
+        development(database_url=f"postgresql://app:{SECRET}%zz@db/islammob_dev")
+    assert SECRET not in "".join(traceback.format_exception(refused.value))
+
+
+@pytest.mark.parametrize("name", ["islammob_dev", "islammob", "postgres", "islammob_test_old"])
+def test_only_a_database_that_says_it_is_a_test_database_is_emptied(name: str) -> None:
+    class Opened:
+        """A connection to the database `name`, whatever its address looked like."""
+
+        changes: list[str] = []
+
+        def one(self, query: str) -> dict:
+            assert query == "SELECT current_database() AS name"
+            return {"name": name}
+
+        def execute(self, query: str) -> None:
+            self.changes.append(query)
+
+    with pytest.raises(RuntimeError, match=name):
+        empty_test_database(Opened())
+    assert Opened.changes == []
+
+
+def test_a_test_database_is_emptied_of_every_table() -> None:
+    changes = []
+
+    class Opened:
+        def one(self, query: str) -> dict:
+            return {"name": "islammob_test"}
+
+        def execute(self, query: str) -> None:
+            changes.append(query)
+
+    empty_test_database(Opened())
+    assert changes == [f"DROP TABLE IF EXISTS {table}" for table in TABLES]
+    with connect() as db:  # the list names every table the migrations make
+        made = "SELECT name FROM sqlite_master WHERE type = 'table'"
+        if TEST_DATABASE:
+            made = "SELECT tablename AS name FROM pg_tables WHERE schemaname = current_schema()"
+        assert {row["name"] for row in db.execute(made).fetchall()} == set(TABLES)
+
+
+@pytest.mark.skipif(not TEST_DATABASE, reason="needs PostgreSQL: the check on GitHub runs it")
+def test_postgresql_names_the_database_that_really_opened(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.settings import settings
+
+    monkeypatch.setattr(settings, "database_url", f"{TEST_DATABASE}?dbname=postgres")  # still ends like a test one?
+    with pytest.raises(RuntimeError, match="postgres"), connect() as db:
+        empty_test_database(db)
 
 
 def test_production_never_uses_the_development_database_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -106,7 +200,10 @@ def test_the_real_commands_from_account_to_answer(database: str, tmp_path: Path)
                         "confirm_min_supported_version": "2.1.0"}
                 headers = {"Authorization": f"Bearer {token}"}
                 assert client.put("/v1/admin/app-settings/android", json=body, headers=headers).status_code == 200
-                assert client.get("/v1/app-settings/android").json()["latest_version"] == "3.0.0"
+                answer = client.get("/v1/app-settings/android")
+                assert answer.json()["latest_version"] == "3.0.0"
+                assert answer.headers["Cache-Control"] == "no-store"
+                assert client.post("/v1/admin/login", content=b" " * 100_000).status_code == 413
         finally:
             os.killpg(server.pid, signal.SIGTERM)
             server.wait(timeout=30)

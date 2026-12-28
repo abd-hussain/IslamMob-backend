@@ -44,7 +44,7 @@ class NewSettings(BaseModel):
 
     latest_version: Version
     min_supported_version: Version
-    confirm_min_supported_version: str | None = None
+    confirm_min_supported_version: Version | None = None
 
     @model_validator(mode="after")
     def minimum_not_above_latest(self) -> "NewSettings":
@@ -78,22 +78,32 @@ def all_app_settings() -> AllSettings:
 @admin.put("/app-settings/{platform}")
 def save_app_settings(platform: Platform, new: NewSettings) -> SavedSettings:
     updated_at = clock.stamp(clock.utc_now())
+    values = {
+        "platform": platform,
+        "latest": new.latest_version,
+        "minimum": new.min_supported_version,
+        "updated_at": updated_at,
+    }
+    # A higher minimum forces people to update, so it must be repeated on purpose.
+    confirmed = new.confirm_min_supported_version == new.min_supported_version
     with connect() as db:
-        saved = db.one("SELECT min_supported_version FROM app_settings WHERE platform = :platform", platform=platform)
-        # A higher minimum forces people to update, so it must be repeated on purpose.
-        higher = not saved or new.min_supported_version > saved["min_supported_version"]
-        if higher and new.confirm_min_supported_version != new.min_supported_version:
-            raise HTTPException(409, "Confirm the higher minimum version: everyone below it must update")
-        db.execute(
-            "INSERT INTO app_settings (platform, latest_version, min_supported_version, updated_at) "
-            "VALUES (:platform, :latest, :minimum, :updated_at) "
-            "ON CONFLICT (platform) DO UPDATE SET latest_version = excluded.latest_version, "
-            "min_supported_version = excluded.min_supported_version, updated_at = excluded.updated_at",
-            platform=platform,
-            latest=new.latest_version,
-            minimum=new.min_supported_version,
-            updated_at=updated_at,
-        )
+        if confirmed:
+            db.execute(
+                "INSERT INTO app_settings (platform, latest_version, min_supported_version, updated_at) "
+                "VALUES (:platform, :latest, :minimum, :updated_at) "
+                "ON CONFLICT (platform) DO UPDATE SET latest_version = excluded.latest_version, "
+                "min_supported_version = excluded.min_supported_version, updated_at = excluded.updated_at",
+                **values,
+            )
+        else:
+            # One statement both checks the saved minimum and writes, so no other save can come in between.
+            changed = db.execute(
+                "UPDATE app_settings SET latest_version = :latest, min_supported_version = :minimum, "
+                "updated_at = :updated_at WHERE platform = :platform AND min_supported_version >= :minimum",
+                **values,
+            ).rowcount
+            if not changed:
+                raise HTTPException(409, "Confirm the higher minimum version: everyone below it must update")
     return SavedSettings(
         platform=platform,
         latest_version=new.latest_version,

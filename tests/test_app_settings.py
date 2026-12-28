@@ -1,5 +1,10 @@
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from fastapi.testclient import TestClient
+
+from app.db import connect
 
 
 def versions(latest: str, minimum: str, **more: str) -> dict[str, str]:
@@ -55,6 +60,18 @@ def test_the_same_or_a_lower_minimum_needs_no_confirmation(client: TestClient, a
     assert public(client).json()["min_supported_version"] == "2.1.0"
     # Going up again is a higher minimum again.
     assert save(admin, "3.1.0", "3.0.0").status_code == 409
+
+
+def test_a_save_at_the_same_time_cannot_raise_the_minimum_unconfirmed(client: TestClient, admin: TestClient) -> None:
+    """One save has lowered the minimum and is not written yet. Another sends the old one without confirming."""
+    save(admin, "3.0.0", "3.0.0", confirm_min_supported_version="3.0.0")
+    with ThreadPoolExecutor(1) as pool:
+        with connect() as db:
+            db.execute("UPDATE app_settings SET min_supported_version = '2.1.0' WHERE platform = 'ios'")
+            second = pool.submit(save, admin, "3.0.0", "3.0.0")
+            time.sleep(0.5)  # the second save now waits for the first
+        assert second.result().status_code == 409
+    assert public(client).json()["min_supported_version"] == "2.1.0"
 
 
 @pytest.mark.parametrize(

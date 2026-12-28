@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app import app_settings, auth
+from app.guards import Guards
 from app.settings import settings
 
 # uvicorn's request log holds the caller's IP address. We keep none, however the server is started.
@@ -13,10 +14,12 @@ logging.getLogger("uvicorn.access").disabled = True
 
 app = FastAPI(title="IslamMob backend")
 
+# The one added last is outside, so the panel can also read what Guards refuses.
+app.add_middleware(Guards)
 # Only for browsers (the admin panel). The phone app is not affected.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in settings.admin_origins.split(",") if origin.strip()],
+    allow_origins=settings.admin_origin_list,
     allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
