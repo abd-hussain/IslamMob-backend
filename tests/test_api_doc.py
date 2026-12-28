@@ -107,24 +107,44 @@ def test_every_copy_object_has_the_same_fields_and_a_state_that_fits() -> None:
         assert copy["hidden"] == (copy["state"] != "published")
         assert (copy["withdrawn_at"] is not None) == (copy["state"] == "withdrawn")
         assert (copy["published_at"] is None) == (copy["state"] == "checked")
-        assert copy["state"] == "withdrawn" or copy["replaced_by"] is None
+        if copy["state"] == "withdrawn":
+            assert type(copy["replacement_coming"]) is bool
+            assert copy["replacement_coming"] or copy["replaced_by"] is None
+        else:
+            assert copy["replaced_by"] is None and copy["replacement_coming"] is None
 
 
 def test_the_request_examples_send_the_fields_of_their_tables() -> None:
-    for action in ("review", "publish", "withdraw"):
+    # Publish shows the usual request first; its second one holds every field.
+    for action, position in (("review", 0), ("publish", 1), ("withdraw", 0)):
         route = f"POST /v1/admin/mushafs/{{id}}/{action}"
-        request = json.loads(json_examples(section(route))[0])
-        assert sorted(re.findall(r"^\| `(\w+)` \|", section(route), re.MULTILINE)) == sorted(request), route
+        request = json.loads(json_examples(section(route))[position])
+        table = section(route).split("| Field | Rule |")[1]
+        assert sorted(re.findall(r"^\| `(\w+)` \|", table, re.MULTILINE)) == sorted(request), route
+
+
+def test_the_usual_publish_request_sends_no_confirmation() -> None:
+    usual, confirmed = json_examples(section("POST /v1/admin/mushafs/{id}/publish"))[:2]
+    assert json.loads(usual) == {"revision": 2}
+    assert set(json.loads(confirmed)) == {"revision", "confirm_pdf_sha256"}
 
 
 def test_a_withdrawn_copy_is_not_listed_and_its_replacement_is() -> None:
     public = example_of("GET /v1/mushafs")
     listed = {mushaf["id"] for mushaf in public["mushafs"]}
-    assert public["withdrawn"]
     for gone in public["withdrawn"]:
-        assert set(gone) == {"id", "replaced_by"}
+        assert set(gone) == {"id", "replaced_by", "replacement_coming"}
         assert gone["id"] not in listed
         assert gone["replaced_by"] is None or gone["replaced_by"] in listed
+    # The example shows the three cases a phone must handle: ready, coming and gone.
+    cases = {(gone["replaced_by"] is not None, gone["replacement_coming"]) for gone in public["withdrawn"]}
+    assert cases == {(True, True), (False, True), (False, False)}
+
+
+def test_the_server_will_keep_every_saved_field_of_a_copy() -> None:
+    [columns] = re.findall(r"^\| `mushafs` \|(.*)\|$", DOC, re.MULTILINE)
+    for field in ("published_at", "withdrawn_at", "replaced_by", "replacement_coming"):
+        assert f"`{field}`" in columns, field
 
 
 def test_examples_follow_the_rules_of_the_document() -> None:
