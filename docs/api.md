@@ -209,6 +209,13 @@ Range: bytes=1048576-
 - **A file that only withdrawn copies use is no longer served** (404). A file that another copy also uses, or that no copy uses yet, is served.
 - Full addresses are built from `ISLAMMOB_PUBLIC_URL`, never from the request.
 
+**From a browser** (the admin panel's previews). A page at any address listed in `ISLAMMOB_ADMIN_ORIGINS`, written exactly as listed, can read every answer of this route: 200, 206, 404 and 416. Its `Access-Control-Allow-Origin` is that one address, never `*`, and every answer carries `Vary: Origin`, so a cache never hands one address the permission of another.
+
+- **Request:** a plain `GET` needs no sign-in, and the browser asks nothing first (no preflight). When it does ask, `GET` is allowed with `Authorization` and `Content-Type`. A preflight that names `Range` or `If-Range` is refused (400), so don't set them from a page; a preview needs neither. Send no cookies (`credentials: "include"` is refused).
+- **Answer:** a script can read `Content-Type`, `Content-Length` and `Cache-Control`. It cannot read `ETag`, `Content-Range` or `Accept-Ranges`.
+- **Other addresses** get the same status and file but no `Access-Control-Allow-Origin`, so their browser keeps the answer from the page; a preflight gets 400. This does not make a file private: anyone who has its address can still download it, or show a picture with a plain `<img>`.
+- A 500 carries no `Access-Control-Allow-Origin`: the page sees a network error.
+
 Errors: 404 unknown or withdrawn file, 416 the asked part begins after the end of the file.
 
 ```json

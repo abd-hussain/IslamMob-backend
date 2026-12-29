@@ -14,7 +14,7 @@ os.environ.update(
     ISLAMMOB_DATABASE_URL=TEST_DATABASE or "sqlite:////nonexistent/not-used.db",
     ISLAMMOB_DATABASE_PASSWORD="",
     ISLAMMOB_PUBLIC_URL="http://localhost:8000",
-    ISLAMMOB_ADMIN_ORIGINS="http://localhost:5000",
+    ISLAMMOB_ADMIN_ORIGINS="http://localhost:5000, https://panel.example.org",  # two, to test a list
     ISLAMMOB_FILES_DIR="/nonexistent/files_test",
     ISLAMMOB_MAX_UPLOAD_MB="1",
     ISLAMMOB_FIREBASE_PROJECT="",  # no test may reach a real project
