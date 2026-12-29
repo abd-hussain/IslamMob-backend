@@ -19,15 +19,17 @@ from app.settings import settings
 
 MIGRATIONS = Path(__file__).parent.parent / "migrations"
 SQLITE = "sqlite:///"
+# Any fixed number. Servers that start at the same moment take turns at the tables.
+MIGRATION_LOCK = 4_815_001
 
 
 class Database:
     def __init__(self, connection: Any, postgres: bool) -> None:
         self._connection = connection
-        self._postgres = postgres
+        self.postgres = postgres
 
     def execute(self, query: str, **values: Any) -> Any:
-        if not self._postgres:
+        if not self.postgres:
             return self._connection.execute(query, values)
         query = re.sub(r"(?<![:\w]):([a-z_]\w*)", r"%(\1)s", query)
         return self._connection.execute(query, values or None)
@@ -81,17 +83,27 @@ def create_database_if_missing() -> None:
 
 
 def migrate() -> list[str]:
-    """Runs the migration files that have not run yet, in the order of their names."""
+    """Runs the migration files that have not run yet, in the order of their names.
+
+    On PostgreSQL they are saved all together or not at all, and a second server waits for the first.
+    """
     applied = []
     with connect() as db:
+        if db.postgres:  # before anything: two servers must not even make the first table together
+            db.execute("SET LOCAL lock_timeout = '60s'")  # a start never hangs for ever
+            db.execute("SELECT pg_advisory_xact_lock(:key)", key=MIGRATION_LOCK)
         db.execute("CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)")
         done = {row["name"] for row in db.execute("SELECT name FROM schema_migrations").fetchall()}
         for file in sorted(MIGRATIONS.glob("*.sql")):
             if file.name in done:
                 continue
             statements = re.sub(r"--.*", "", file.read_text(encoding="utf-8")).split(";")
-            for statement in filter(str.strip, statements):
-                db.execute(statement)
+            try:
+                for statement in filter(str.strip, statements):
+                    db.execute(statement)
+            except (psycopg.Error, sqlite3.Error):
+                print(f"Database change {file.name} failed.")  # the file, never the driver's own text
+                raise
             db.execute("INSERT INTO schema_migrations (name) VALUES (:name)", name=file.name)
             applied.append(file.name)
     return applied

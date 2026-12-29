@@ -20,7 +20,7 @@ Looked at and left as it is: tokens (random, only their hash is saved, 8 hours, 
 **High: without these it must not go online.** They belong to choosing and preparing the host.
 
 1. **HTTPS.** The server itself speaks plain `http`. The host or a proxy must add HTTPS.
-2. **A production start command.** `./scripts.sh start` is for development: it restarts itself when code changes. Production starts uvicorn without `--reload`, with `--no-server-header`, at the root of its own address (not under a sub-path).
+2. **Production start: built** (`Dockerfile`, `python -m app.serve`, `docs/hosting.md`): no restart on code changes, no `Server` header, no request log. Never run `./scripts.sh start` on a host. Serve it at the root of its own address (not under a sub-path).
 3. **The proxy must pass on the visitor's address.** uvicorn believes `X-Forwarded-For` only from `127.0.0.1`. For a proxy elsewhere, set `FORWARDED_ALLOW_IPS` to its address, as a real environment variable (`.env` does not work for it). Without this, every visitor looks the same and a stranger can block sign-in again. Never set `*` unless the proxy replaces the header.
 
 **Medium**
@@ -35,7 +35,7 @@ Looked at and left as it is: tokens (random, only their hash is saved, 8 hours, 
 8. An upload is checked only by how it begins. Only the admin can upload, and the reviewer checks each Quran copy.
 9. A file not yet published can be downloaded by somebody who already knows its SHA-256.
 10. A server killed during an upload leaves a `.upload-…` file in the files folder. It is never served.
-11. Package versions are not fixed, so two installs can differ. Fix them for production.
+11. **Package versions: fixed** in `requirements.txt`. The base image (`python:3.14-slim`) is not, so that it gets the system's security fixes; build again to take them. pip-audit looks at the Python packages only.
 
 **Outside this server:** version 2.1.0 keeps reading Firebase, whose security rules nobody has seen (`docs/api.md`, section 9).
 
