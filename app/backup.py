@@ -134,13 +134,13 @@ def _write(work: Path, migrations: list[str], data: Data, created_at: str) -> No
     (work / "files").mkdir()
     for row in data.get("files", []):
         name = row["name"]
-        try:
-            shutil.copyfile(settings.files_path / name, work / "files" / name)
-        except FileNotFoundError:
+        if not files.intact(name):  # the server's own file: said here, so that nobody takes it for a bad backup
             raise Refused(
-                f"No backup was made: the file {name} is in the database but not in {settings.files_path}. "
-                "Upload that file again, then make the backup."
-            ) from None
+                f"No backup was made: the file {name} is missing or damaged in the files folder "
+                f"{settings.files_path}. Upload that file again, or copy it into that folder from the folder "
+                '"files" of an older backup. Then make the backup.'
+            )
+        shutil.copyfile(settings.files_path / name, work / "files" / name)
     content = json.dumps(data, ensure_ascii=False, indent=1).encode()
     (work / "data.json").write_bytes(content)
     manifest = {
@@ -206,6 +206,31 @@ def _shown_again(now: Data, saved: Data) -> list[str]:
         copy["id"]
         for copy in saved.get("mushafs", [])
         if mushafs.state_of(copy) == "published" and today.get(copy["id"], "published") != "published"
+    )
+
+
+def _would_vanish(now: Data, saved: Data) -> list[str]:
+    """Published since the backup: afterwards the server would not show them, or not know they were published."""
+    then = {copy["id"]: copy for copy in saved.get("mushafs", [])}
+    gone = []
+    for copy in now.get("mushafs", []):
+        if copy["published_at"] is None:
+            continue
+        old = then.get(copy["id"])
+        forgotten = old is None or old["published_at"] is None
+        hidden_again = not forgotten and mushafs.state_of(copy) == "published" and mushafs.state_of(old) != "published"
+        if forgotten or hidden_again:
+            gone.append(copy["id"])
+    return sorted(gone)
+
+
+def _failed_reviews_undone(now: Data, saved: Data) -> list[str]:
+    """Copies the reviewer has failed since the backup: the backup does not know that."""
+    failed_then = {copy["id"] for copy in saved.get("mushafs", []) if copy["review_result"] == "failed"}
+    return sorted(
+        copy["id"]
+        for copy in now.get("mushafs", [])
+        if copy["review_result"] == "failed" and copy["id"] not in failed_then
     )
 
 
@@ -294,6 +319,16 @@ def restore(source: str) -> int:
         print("Everything in the database is replaced by the backup. Changes made since then are lost.")
         if again := _shown_again(now, data):
             print(f"WARNING: phones would see these Quran copies again: {', '.join(again)}")
+        if gone := _would_vanish(now, data):
+            print(
+                "WARNING: published since this backup, these Quran copies would vanish from the server: "
+                f"{', '.join(gone)}"
+            )
+        if undone := _failed_reviews_undone(now, data):
+            print(
+                "WARNING: these Quran copies failed a review since this backup, and the restore would undo that: "
+                f"{', '.join(undone)}"
+            )
         if not _confirmed(database):
             print("Nothing was restored.")
             return 1

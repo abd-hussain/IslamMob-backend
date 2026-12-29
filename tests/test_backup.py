@@ -5,7 +5,7 @@ import json
 import os
 import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import psycopg
@@ -26,7 +26,8 @@ def upload(admin: TestClient, content: bytes, kind: str = "application/pdf") -> 
     return admin.post("/v1/admin/files", content=content, headers={"Content-Type": kind}).json()["name"]
 
 
-def publish(admin: TestClient, mushaf_id: str, position: int) -> None:
+def save(admin: TestClient, mushaf_id: str, position: int) -> None:
+    """A new copy, not yet reviewed."""
     copy = {
         "name": f"مصحف {position}", "description": "وصف قصير", "language": "ar", "position": position,
         "pdf_file": upload(admin, b"%PDF-" + mushaf_id.encode()),
@@ -34,16 +35,37 @@ def publish(admin: TestClient, mushaf_id: str, position: int) -> None:
         "sorah_to_page_numbers": {f"quranSorahName{number}": number for number in range(1, 115)},
         "juz_to_page_numbers": {str(number): number for number in range(1, 31)},
     }
-    path = f"/v1/admin/mushafs/{mushaf_id}"
-    assert admin.put(path, json=copy).status_code == 201
-    review = {"revision": 1, "result": "passed", "date": clock.utc_now().date().isoformat()}
-    assert admin.post(f"{path}/review", json=review).status_code == 200
-    assert admin.post(f"{path}/publish", json={"revision": 2}).status_code == 200
+    assert admin.put(f"/v1/admin/mushafs/{mushaf_id}", json=copy).status_code == 201
+
+
+def saved_copy(admin: TestClient, mushaf_id: str) -> dict:
+    [copy] = [copy for copy in admin.get("/v1/admin/mushafs").json()["mushafs"] if copy["id"] == mushaf_id]
+    return copy
+
+
+def review(admin: TestClient, mushaf_id: str, result: str = "passed") -> None:
+    body = {"revision": saved_copy(admin, mushaf_id)["revision"], "result": result,
+            "date": clock.utc_now().date().isoformat()}
+    assert admin.post(f"/v1/admin/mushafs/{mushaf_id}/review", json=body).status_code == 200
+
+
+def show(admin: TestClient, mushaf_id: str) -> None:
+    body = {"revision": saved_copy(admin, mushaf_id)["revision"]}
+    assert admin.post(f"/v1/admin/mushafs/{mushaf_id}/publish", json=body).status_code == 200
+
+
+def publish(admin: TestClient, mushaf_id: str, position: int) -> None:
+    save(admin, mushaf_id, position)
+    review(admin, mushaf_id)
+    show(admin, mushaf_id)
+
+
+def hide(admin: TestClient, mushaf_id: str) -> None:
+    assert admin.post(f"/v1/admin/mushafs/{mushaf_id}/hide").status_code == 200
 
 
 def withdraw(admin: TestClient, mushaf_id: str, replaced_by: str | None) -> None:
-    [copy] = [copy for copy in admin.get("/v1/admin/mushafs").json()["mushafs"] if copy["id"] == mushaf_id]
-    body = {"revision": copy["revision"], "confirm_id": mushaf_id, "replaced_by": replaced_by,
+    body = {"revision": saved_copy(admin, mushaf_id)["revision"], "confirm_id": mushaf_id, "replaced_by": replaced_by,
             "replacement_coming": True}
     assert admin.post(f"/v1/admin/mushafs/{mushaf_id}/withdraw", json=body).status_code == 200
 
@@ -179,13 +201,12 @@ def test_the_real_commands(database: str, filled: TestClient, tmp_path: Path) ->
     assert run("restore", str(tmp_path / "nothing")).returncode == 1
 
 
-@pytest.mark.skipif(not TEST_DATABASE, reason="needs PostgreSQL: the check on GitHub runs it")
-def test_restore_after_the_whole_database_is_gone(
-    filled: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    before = state()
-    saved = backup.backup(str(tmp_path / "backups"))
-    shutil.rmtree(settings.files_path)
+@pytest.fixture
+def new_database(tmp_path: Path) -> Iterator[str]:
+    """The address of a database that does not exist yet. It is removed afterwards."""
+    if not TEST_DATABASE:
+        yield f"sqlite:///{tmp_path}/restored_dev.db"
+        return
     name = "restored_from_nothing_test"
 
     def drop() -> None:
@@ -193,13 +214,59 @@ def test_restore_after_the_whole_database_is_gone(
             server.execute(f"DROP DATABASE IF EXISTS {name}")
 
     drop()
-    monkeypatch.setattr(settings, "database_url", make_conninfo(TEST_DATABASE, dbname=name))
+    yield make_conninfo(TEST_DATABASE, dbname=name)
+    drop()
+
+
+def test_restore_after_the_whole_database_is_gone(
+    filled: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, new_database: str
+) -> None:
+    before = state()
+    saved = backup.backup(str(tmp_path / "backups"))
+    shutil.rmtree(settings.files_path)
+    monkeypatch.setattr(settings, "database_url", new_database)
     nobody_is_asked(monkeypatch)
-    try:
-        assert backup.restore(str(saved)) == 0  # development makes the database itself
-        assert state() == before
-    finally:
-        drop()
+    assert backup.restore(str(saved)) == 0  # development makes the database itself
+    assert state() == before
+
+
+def test_the_readme_steps_for_a_backup_older_than_a_withdrawal(
+    filled: TestClient, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, new_database: str
+) -> None:
+    save(filled, "c_draft_then", 3)
+    saved = backup.backup(str(tmp_path / "backups"))
+    review(filled, "c_draft_then")
+    show(filled, "c_draft_then")
+    publish(filled, "d_later_copy", 4)
+    lost = ["b_good_copy", "c_draft_then", "d_later_copy"]
+    for mushaf_id in lost:
+        withdraw(filled, mushaf_id, None)
+    kept = {mushaf_id: saved_copy(filled, mushaf_id) for mushaf_id in lost}  # step 2: the file to keep
+    with pytest.raises(backup.Refused, match=", ".join(lost)):
+        backup.restore(str(saved))
+
+    monkeypatch.setattr(settings, "database_url", new_database)
+    monkeypatch.setattr("builtins.input", lambda _: phrase())  # asked: the files folder is not empty
+    assert backup.restore(str(saved)) == 0
+    token = client.post("/v1/admin/login", json={"email": EMAIL, "password": PASSWORD}).json()["token"]
+    again = TestClient(filled.app, headers={"Authorization": f"Bearer {token}"})
+
+    withdraw(again, "b_good_copy", None)  # published in the backup
+    fields = ("name", "description", "language", "position", "sorah_to_page_numbers", "juz_to_page_numbers")
+    for mushaf_id, created in (("c_draft_then", 200), ("d_later_copy", 201)):
+        content = {field: kept[mushaf_id][field] for field in fields}
+        for field, kind in (("pdf_file", "application/pdf"), ("preview_file", "image/png")):
+            name = kept[mushaf_id][field]
+            content[field] = upload(again, (settings.files_path / name).read_bytes(), kind)
+            assert content[field] == name
+        assert again.put(f"/v1/admin/mushafs/{mushaf_id}", json=content).status_code == created
+        review(again, mushaf_id)
+        show(again, mushaf_id)
+        withdraw(again, mushaf_id, None)
+
+    told = client.get("/v1/mushafs").json()
+    assert told["mushafs"] == []
+    assert [gone["id"] for gone in told["withdrawn"]] == ["a_wrong_copy", *lost]
 
 
 def test_existing_data_is_replaced_only_after_the_words(
@@ -372,11 +439,66 @@ def test_a_copy_hidden_since_is_named_before_the_question(
     filled: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
     saved = backup.backup(str(tmp_path / "backups"))
-    assert filled.post("/v1/admin/mushafs/b_good_copy/hide").status_code == 200
+    hide(filled, "b_good_copy")
+    assert warnings(saved, monkeypatch, capsys) == [
+        "WARNING: phones would see these Quran copies again: b_good_copy"
+    ]
+
+
+def warnings(saved: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> list[str]:
+    """What is warned about before the question. The answer is no, so nothing may change."""
+    before = state()
     capsys.readouterr()
-    answer_with(monkeypatch, "no")
+
+    def no(question: str) -> str:
+        print("THE QUESTION")
+        return "no"
+
+    monkeypatch.setattr("builtins.input", no)
     assert backup.restore(str(saved)) == 1
-    assert "phones would see these Quran copies again: b_good_copy" in capsys.readouterr().out
+    assert state() == before
+    said = capsys.readouterr().out.split("THE QUESTION")[0]
+    return [line for line in said.splitlines() if line.startswith("WARNING")]
+
+
+def test_published_copies_that_would_vanish_are_named_before_the_question(
+    filled: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    save(filled, "c_draft_then", 3)
+    publish(filled, "d_hidden_then", 4)
+    hide(filled, "d_hidden_then")
+    saved = backup.backup(str(tmp_path / "backups"))
+    review(filled, "c_draft_then")
+    show(filled, "c_draft_then")  # a draft in the backup
+    show(filled, "d_hidden_then")  # hidden in the backup
+    publish(filled, "e_new_copy", 5)  # not in the backup
+    publish(filled, "f_new_then_hidden", 6)  # phones may have it already
+    hide(filled, "f_new_then_hidden")
+    save(filled, "g_never_published", 7)  # phones never saw it
+
+    assert warnings(saved, monkeypatch, capsys) == [
+        "WARNING: published since this backup, these Quran copies would vanish from the server: "
+        "c_draft_then, d_hidden_then, e_new_copy, f_new_then_hidden"
+    ]
+
+
+def test_a_later_failed_review_that_would_be_undone_is_named_before_the_question(
+    filled: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    save(filled, "c_checked_then", 3)
+    review(filled, "c_checked_then")
+    save(filled, "d_failed_before", 4)
+    review(filled, "d_failed_before", "failed")
+    saved = backup.backup(str(tmp_path / "backups"))
+    hide(filled, "b_good_copy")
+    review(filled, "b_good_copy", "failed")
+    review(filled, "c_checked_then", "failed")
+
+    assert warnings(saved, monkeypatch, capsys) == [
+        "WARNING: phones would see these Quran copies again: b_good_copy",
+        "WARNING: these Quran copies failed a review since this backup, and the restore would undo that: "
+        "b_good_copy, c_checked_then",
+    ]
 
 
 def test_an_older_backup_is_brought_up_to_date(
@@ -402,12 +524,16 @@ def test_an_older_backup_is_brought_up_to_date(
 def test_no_backup_is_made_when_a_file_is_missing_or_damaged(filled: TestClient, tmp_path: Path) -> None:
     into = tmp_path / "backups"
     name = sorted(contents(settings.files_path))[0]
-    (settings.files_path / name).write_bytes(b"damaged")
-    with pytest.raises(backup.Refused, match=name):
-        backup.backup(str(into))
-    (settings.files_path / name).unlink()
-    with pytest.raises(backup.Refused, match=name):
-        backup.backup(str(into))
+    path = settings.files_path / name
+    for spoil in (lambda: path.write_bytes(b"damaged"), path.unlink):
+        spoil()
+        with pytest.raises(backup.Refused) as refused:
+            backup.backup(str(into))
+        assert str(refused.value) == (
+            f"No backup was made: the file {name} is missing or damaged in the files folder "
+            f"{settings.files_path}. Upload that file again, or copy it into that folder from the folder "
+            '"files" of an older backup. Then make the backup.'
+        )
     assert list(into.iterdir()) == []
 
 
