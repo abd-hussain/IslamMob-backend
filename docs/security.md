@@ -36,6 +36,7 @@ Looked at and left as it is: tokens (random, only their hash is saved, 8 hours, 
 9. A file not yet published can be downloaded by somebody who already knows its SHA-256.
 10. A server killed during an upload leaves a `.upload-…` file in the files folder. It is never served.
 11. **Package versions: fixed** in `requirements.txt`. The base image (`python:3.14-slim`) is not, so that it gets the system's security fixes; build again to take them. pip-audit looks at the Python packages only.
+12. Backups (`./scripts.sh backup`) are not encrypted and hold the admin's email and password hash. Only their folder's permissions protect them. In production, keep a copy on another machine, encrypted, and make backups on a schedule: nothing does that yet.
 
 **Outside this server:** version 2.1.0 keeps reading Firebase, whose security rules nobody has seen (`docs/api.md`, section 9).
 

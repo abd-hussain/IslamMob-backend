@@ -32,7 +32,44 @@ Run `import` before adding any copy by hand. It says what it could not take, and
 
 **Adding a Quran copy without the panel**, signed in the same way: upload the PDF and its preview picture with `POST /v1/admin/files`, save the copy with `PUT /v1/admin/mushafs/{id}`, record the Islamic Reviewer's result with `.../review`, then `.../publish`. The rules are in `docs/api.md`, section 5. Phones read `GET /v1/mushafs`.
 
-Uploaded files are kept outside the project, in `~/IslamMob-data/files_dev` (`ISLAMMOB_FILES_DIR`). Back that folder up together with the database.
+Uploaded files are kept outside the project, in `~/IslamMob-data/files_dev` (`ISLAMMOB_FILES_DIR`). `./scripts.sh backup` saves them together with the database.
+
+## Backup and restore
+
+```bash
+./scripts.sh backup                      # saves the database and the files, then checks the copy
+./scripts.sh restore <folder of backup>  # puts it back; `backup` prints the folder's name
+```
+
+**Backup.** Each one is a new folder in `~/IslamMob-data/backups_of_files_dev` (beside the files folder). The server may keep running. The folder gets its name only after it was read back and every file matched its SHA-256. A file on the server that is missing or damaged stops the backup, with its name and the files folder: upload that file again, or copy it into the files folder from the `files` folder of an older backup, then repeat. Old backups are never deleted.
+
+A backup on the same Mac does not help if the Mac is lost. To write it to another disk: `./scripts.sh backup /Volumes/MyDisk/islammob`. A backup holds the admin's email and password hash, so keep it private and never put it in git.
+
+**Restore.** Stop the server first. Then:
+
+- A broken or changed backup is refused before anything is touched.
+- A backup of development is never restored into production, nor the other way round.
+- If the server already holds data, you must type `replace <database name>`. The database then holds exactly what the backup held. This happens all at once or not at all. Files are only added or repaired, never deleted.
+- A backup made before a Quran copy was withdrawn is refused, so that the copy is not shown again. See below.
+- Before you confirm, the command names the Quran copies that would be shown again (such as one hidden since), those published since that would vanish from the server, and those whose later "failed" review would be undone.
+- Everyone signs in to the panel again, with the password of the day of the backup. `./scripts.sh create-admin` sets a new one.
+- Afterwards, look at the app settings and the Quran list in the panel: they are those of that day.
+
+### When the backup is older than a withdrawal
+
+Use a newer backup if there is one. If there is none, restore into a new database and withdraw the copy again. A server can only withdraw while it runs, so nobody else may reach it meanwhile.
+
+1. Turn off any tunnel or forwarding to this server. `./scripts.sh start` by itself listens only on this Mac.
+2. Start the server, sign in at http://localhost:8000/docs (press **Authorize**, as above), run `GET /v1/admin/mushafs` and keep the answer in a file: it has what you need below. Stop the server.
+3. In `.env`, change the database name in `ISLAMMOB_DATABASE_URL` to one that does not exist yet and ends in `_dev`, such as `islammob_restored_dev` (without that line: `postgresql://postgres@localhost:5432/islammob_restored_dev`). The old database stays as it is.
+4. `./scripts.sh restore <folder of backup>`, and type the words it asks for.
+5. `./scripts.sh start`, sign in, and **at once** withdraw every copy the refusal named, with `POST /v1/admin/mushafs/{id}/withdraw` (`confirm_id` is the id again; `replaced_by` and `replacement_coming` as before; a replacement must be published first). The `revision` to send is in `GET /v1/admin/mushafs`, and in the answer to each step.
+   - **A copy that is not in the backup, or was not yet published in it,** needs more first. Upload its PDF and preview picture with `POST /v1/admin/files` (they are still in the files folder, under the names in your file). Save it with `PUT /v1/admin/mushafs/{id}` under **the same id**, then `.../review`, `.../publish`, and `.../withdraw`. Here "passed" only lets you withdraw it: write that in the review's note.
+   - If saving refuses the id (only a copy brought from Firebase can have such an id), `./scripts.sh import` adds it again under that id, if Firebase still lists it. Then withdraw it.
+6. Compare the Quran list with your file: add the newer copies again, hide what was hidden, and record every "failed" review again.
+7. Only now turn the tunnel or forwarding back on.
+
+If the old database is lost, you have no file from step 2, and the server cannot know what was withdrawn since the backup: it restores without refusing. Turn off the tunnel first, restore, and withdraw those copies again as in step 5 before anyone else can reach the server.
 
 ## Test
 

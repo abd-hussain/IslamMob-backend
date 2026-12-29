@@ -5,7 +5,7 @@ Write SQL that both understand, with `:name` for values. Tables are made by the 
 
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -87,23 +87,28 @@ def migrate() -> list[str]:
 
     On PostgreSQL they are saved all together or not at all, and a second server waits for the first.
     """
-    applied = []
     with connect() as db:
         if db.postgres:  # before anything: two servers must not even make the first table together
             db.execute("SET LOCAL lock_timeout = '60s'")  # a start never hangs for ever
             db.execute("SELECT pg_advisory_xact_lock(:key)", key=MIGRATION_LOCK)
-        db.execute("CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)")
-        done = {row["name"] for row in db.execute("SELECT name FROM schema_migrations").fetchall()}
-        for file in sorted(MIGRATIONS.glob("*.sql")):
-            if file.name in done:
-                continue
-            statements = re.sub(r"--.*", "", file.read_text(encoding="utf-8")).split(";")
-            try:
-                for statement in filter(str.strip, statements):
-                    db.execute(statement)
-            except (psycopg.Error, sqlite3.Error):
-                print(f"Database change {file.name} failed.")  # the file, never the driver's own text
-                raise
-            db.execute("INSERT INTO schema_migrations (name) VALUES (:name)", name=file.name)
-            applied.append(file.name)
+        return run_migrations(db)
+
+
+def run_migrations(db: Database, only: Collection[str] | None = None) -> list[str]:
+    """The same, in a transaction that is already open. `only`: run no other files than these."""
+    applied = []
+    db.execute("CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)")
+    done = {row["name"] for row in db.execute("SELECT name FROM schema_migrations").fetchall()}
+    for file in sorted(MIGRATIONS.glob("*.sql")):
+        if file.name in done or (only is not None and file.name not in only):
+            continue
+        statements = re.sub(r"--.*", "", file.read_text(encoding="utf-8")).split(";")
+        try:
+            for statement in filter(str.strip, statements):
+                db.execute(statement)
+        except (psycopg.Error, sqlite3.Error):
+            print(f"Database change {file.name} failed.")  # the file, never the driver's own text
+            raise
+        db.execute("INSERT INTO schema_migrations (name) VALUES (:name)", name=file.name)
+        applied.append(file.name)
     return applied
