@@ -8,7 +8,7 @@ import hashlib
 import os
 import re
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
+from starlette.types import Receive, Scope, Send
 
 from app import clock
 from app.auth import require_admin
@@ -184,12 +185,30 @@ def _wanted_part(header: str, size: int) -> tuple[int, int] | None:
     return start, end
 
 
-def _read(path: Path, start: int, length: int) -> Iterator[bytes]:
+def _read(path: Path, start: int, length: int) -> Generator[bytes, None, None]:
     with path.open("rb") as file:
         file.seek(start)
         while length > 0 and (piece := file.read(min(CHUNK, length))):
             length -= len(piece)
             yield piece
+
+
+class _FromDisk(StreamingResponse):
+    """Closes the file as soon as the answer ends, also when the phone broke the download off.
+
+    Left to itself, a file stays open until Python next tidies its memory when the phone leaves while a piece
+    is being read. A piece that is being read is always waited for first, so closing here never cuts into it.
+    """
+
+    def __init__(self, pieces: Generator[bytes, None, None], **answer: Any) -> None:
+        super().__init__(pieces, **answer)
+        self._pieces = pieces
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._pieces.close()
 
 
 @public.get("/files/{name}", response_class=StreamingResponse)
@@ -217,6 +236,6 @@ def download_file(name: str, request: Request) -> StreamingResponse:
         status, (start, end) = 206, part
         headers["Content-Range"] = f"bytes {start}-{end}/{size}"
     headers["Content-Length"] = str(end - start + 1)
-    return StreamingResponse(
+    return _FromDisk(
         _read(path, start, end - start + 1), status_code=status, headers=headers, media_type=saved["content_type"]
     )

@@ -7,10 +7,13 @@ from fastapi.responses import JSONResponse
 
 from app import app_settings, auth, files, mushafs, ready
 from app.guards import Guards
+from app.limits import allow_more_open_files
 from app.settings import settings
 
 # uvicorn's request log holds the caller's IP address. We keep none, however the server is started.
 logging.getLogger("uvicorn.access").disabled = True
+# Also however it is started: many phones at once need more open files than a Mac gives by default.
+allow_more_open_files()
 
 # The /docs pages help while building. In production they would only help a stranger look around, and /docs
 # loads its script from another company's server into a page where the admin's token is typed.

@@ -209,6 +209,8 @@ Range: bytes=1048576-
 - **A file that only withdrawn copies use is no longer served** (404). A file that another copy also uses, or that no copy uses yet, is served.
 - Full addresses are built from `ISLAMMOB_PUBLIC_URL`, never from the request.
 
+How the phone continues a download that broke off: the resume rule in section 7, "Downloads".
+
 **From a browser** (the admin panel's previews). A page at any address listed in `ISLAMMOB_ADMIN_ORIGINS`, written exactly as listed, can read every answer of this route: 200, 206, 404 and 416. Its `Access-Control-Allow-Origin` is that one address, never `*`, and every answer carries `Vary: Origin`, so a cache never hands one address the permission of another.
 
 - **Request:** a plain `GET` needs no sign-in, and the browser asks nothing first (no preflight). When it does ask, `GET` is allowed with `Authorization` and `Content-Type`. A preflight that names `Range` or `If-Range` is refused (400), so don't set them from a page; a preview needs neither. Send no cookies (`credentials: "include"` is refused).
@@ -685,9 +687,16 @@ On the Mushaf screen and in first start: a downloaded file with a different size
 
 These rules hold for every Mushaf download.
 
-1. Download to a temporary name that no `id` can have (such as `.<id>.part`). Give it the name `id` only when the download finished, the `id` is not withdrawn, it opens as a PDF and, when they are known for this `id`, `size_bytes` and `sha256` match. Otherwise delete the temporary file. The old file, if any, stays until then.
-2. A failed download shows a message and "Try again". No data for 30 seconds counts as failed. Cancel just closes.
-3. A 4xx answer for a file: show the message and load the list again, because the address may have changed.
+1. A download takes `pdf.url`, `size_bytes` and `sha256` from the newest good list. It writes to the temporary file `.<id>.<sha256>.part` (no `id` can have such a name). The old file, if any, stays until the new one has passed.
+2. **The resume rule.** A download that stops before all `size_bytes` are there (connection lost, no data for 30 seconds, a 5xx, the app closed) **keeps** the temporary file. The next try for the same `id` and `sha256` continues it. With `N` = bytes in that file, the phone sends:
+   ```text
+   Range: bytes=N-
+   If-Range: "<sha256>"
+   ```
+   The quotes belong to the value. **206** with `Content-Range: bytes N-…`: add the bytes to the end. **200:** empty the temporary file and write the whole answer. Any other 206: delete the temporary file and start from zero. With `N` = 0, or `N` above `size_bytes`, start from zero without these headers. With `N` equal to `size_bytes`, send nothing and go to rule 3.
+3. **A complete file** gets the name `id` only when the `id` is not withdrawn, its size and SHA-256 match, and it opens as a PDF. Otherwise delete it: the next try starts from zero.
+4. A failed download shows a message and "Try again". Cancel just closes. A **4xx** answer for a file also deletes the temporary file and loads the list again, because the address may have changed.
+5. The temporary file is also deleted on **Cancel**, on a withdrawal of its `id`, and when a new good list no longer has this `id` with this `sha256`.
 
 SHA-256 comes from Dart's `crypto` package, already used in `utilities/firebase_manager`.
 

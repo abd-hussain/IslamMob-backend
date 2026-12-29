@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     environment: Literal["development", "production"] = "development"
     database_url: str = "postgresql://postgres@localhost:5432/islammob_dev"
     database_password: SecretStr = SecretStr("")
+    # The most the server opens at once. A small hosted PostgreSQL takes about 20 (docs/load.md).
+    database_connections: int = Field(10, ge=1)
     public_url: str = "http://localhost:8000"
     admin_origins: str = ""  # browser addresses of the admin panel, separated by commas
     files_dir: str = "~/IslamMob-data/files_dev"  # the contents of uploaded files
