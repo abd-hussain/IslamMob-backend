@@ -13,7 +13,7 @@ FastAPI server for the IslamMob phone app and its admin panel. It needs **Python
 ./scripts.sh start
 ```
 
-Then open http://localhost:8000/docs. The first start installs the packages, creates the development database `islammob_dev` if it is missing, and brings its tables up to date.
+Then open http://localhost:8000/docs. Both `create-admin` and `start` install missing packages and bring the tables up to date. In development, either command creates `islammob_dev` if missing, provided PostgreSQL is running and your account can create databases.
 
 **Changing the app settings without the admin panel:** on that page, run `POST /v1/admin/login`, copy the `token`, press **Authorize** and paste it. Then use `PUT /v1/admin/app-settings/{platform}`.
 
@@ -85,7 +85,7 @@ How many phones the server can serve at once, and how to measure it again: `docs
 
 The security review, and what must be done before the server goes on the internet: `docs/security.md`.
 
-To try the server without PostgreSQL, set `ISLAMMOB_DATABASE_URL=sqlite:///try.db` in `.env`.
+To try the server without PostgreSQL, use a new folder for both the SQLite database and uploaded files. See [the admin practice check](docs/admin-practice.md) for the settings. Run the commands in the same terminal so the exports keep overriding `.env`.
 
 ## On a host
 
@@ -95,7 +95,7 @@ To try the server without PostgreSQL, set `ISLAMMOB_DATABASE_URL=sqlite:///try.d
 
 Each has its own settings, database and files folder. The server refuses to start when they are mixed up:
 
-- A development database and files folder have a name ending in `_dev` or `_test`; the production ones never do.
+- Use names ending in `_dev` or `_test` for development databases and files folders. Production refuses those names. The server checks PostgreSQL names and files folders. SQLite is development only and its filename is unchecked.
 - Production needs `https://` for its own address and for the admin panel's.
 
 ## Rules

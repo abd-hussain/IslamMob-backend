@@ -78,10 +78,32 @@ def test_development_refuses_the_production_database_and_wrong_origins(values: d
 
 
 def test_development_accepts_its_own_databases() -> None:
-    for url in ("postgresql://app@db/islammob_dev", "postgresql://app@db/x_test", "sqlite:///try.db"):
+    for url in ("postgresql://app@db/islammob_dev", "postgresql://app@db/x_test", "sqlite:///trial.db"):
         assert development(database_url=url).database_url == url
     two = development(admin_origins="http://localhost:8100, http://192.168.1.5:8100,")
     assert two.admin_origin_list == ["http://localhost:8100", "http://192.168.1.5:8100"]
+
+
+@pytest.mark.parametrize("with_file", [False, True])
+def test_practice_exports_select_both_locations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_file: bool) -> None:
+    dotenv = tmp_path / ".env"
+    if with_file:
+        dotenv.write_text(
+            "ISLAMMOB_DATABASE_URL=postgresql://postgres@localhost/other_dev\n"
+            f"ISLAMMOB_FILES_DIR={tmp_path}/other_dev\n"
+            "ISLAMMOB_ADMIN_ORIGINS=http://localhost:8111\n"
+            "ISLAMMOB_MAX_UPLOAD_MB=7\n"
+        )
+    monkeypatch.delenv("ISLAMMOB_MAX_UPLOAD_MB")
+    trial = tmp_path / "IslamMob-trial"
+    monkeypatch.setenv("ISLAMMOB_DATABASE_URL", f"sqlite:///{trial}/trial_dev")
+    monkeypatch.setenv("ISLAMMOB_FILES_DIR", str(trial / "files_dev"))
+    monkeypatch.setenv("ISLAMMOB_ADMIN_ORIGINS", "http://localhost:8100")
+    practice = Settings(_env_file=dotenv)
+    assert practice.max_upload_mb == (7 if with_file else 500)  # The file was read when present.
+    assert practice.database_url == f"sqlite:///{trial}/trial_dev"
+    assert practice.files_path == trial / "files_dev"
+    assert practice.admin_origin_list == ["http://localhost:8100"]
 
 
 def test_the_example_file_lists_the_panel_of_development(monkeypatch: pytest.MonkeyPatch) -> None:
