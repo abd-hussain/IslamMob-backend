@@ -87,7 +87,7 @@ How many phones the server can serve at once, and how to measure it again: `docs
 
 The security review, and what must be done before the server goes on the internet: `docs/security.md`.
 
-To try the server without PostgreSQL, use a new folder for both the SQLite database and uploaded files. See [the admin practice check](docs/admin-practice.md) for the settings. Run the commands in the same terminal so the exports keep overriding `.env`.
+To try the admin panel on made-up data, without PostgreSQL, run `bash scripts.sh practice` in `IslamMob-admin`. It sets its own database and files folder, which win over `.env`. See [the admin practice check](docs/admin-practice.md).
 
 ## On a host
 
