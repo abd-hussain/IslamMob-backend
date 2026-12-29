@@ -5,7 +5,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app import app_settings, auth, files, mushafs, ready
+from app import app_settings, auth, files, hijri, mushafs, ready
 from app.guards import Guards
 from app.limits import allow_more_open_files
 from app.settings import settings
@@ -48,6 +48,8 @@ app.include_router(mushafs.public)
 app.include_router(mushafs.admin)
 app.include_router(files.public)
 app.include_router(files.admin)
+app.include_router(hijri.public)
+app.include_router(hijri.admin)
 
 
 @app.get("/health")
