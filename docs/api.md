@@ -84,7 +84,7 @@ Read from `IslamMob-mobile` and checked against its code again on 28 December 20
 - Call every route exactly as written. One with an added last `/` is 404: the server never redirects.
 - Every answer carries `X-Content-Type-Options: nosniff`, and in production `Strict-Transport-Security` (a 500 has neither).
 - `/docs`, `/redoc` and `/openapi.json` exist only in development.
-- **Development and production never share data.** A development server refuses to start unless its database name and its files folder end in `_dev` or `_test`; a production server refuses names that do, and any address that is not `https`.
+- **Keep development and production data separate.** Use names ending in `_dev` or `_test` for development databases and files folders. The server checks PostgreSQL database names and all files folder names. SQLite is for development only and its filename is unchecked. Production requires PostgreSQL, names without either suffix and HTTPS for the server and panel.
 - The server stores nothing about app users. The only personal data is the admin's own email. It writes no request log and saves no IP address. Only for the admin sign-in, it holds in memory which address tried, to limit wrong tries: never written down, and dropped at the first sign-in try after 15 minutes or at a restart. A hosting company may keep its own logs: check when choosing one.
 
 **Errors.** `{"detail": "text"}`. For 422, `detail` is a list of the wrong fields, each with `type`, `loc` and `msg` only: what was typed is not sent back. A 500 (for example the database is down) has no JSON. The app treats every error, time-out or unreadable answer the same: "no answer" (downloads have one more rule, section 7).
