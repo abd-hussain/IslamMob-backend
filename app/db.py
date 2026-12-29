@@ -19,6 +19,8 @@ from app.settings import settings
 
 MIGRATIONS = Path(__file__).parent.parent / "migrations"
 SQLITE = "sqlite:///"
+# Any fixed number. Servers that start at the same moment take turns at the tables.
+MIGRATION_LOCK = 4_815_001
 
 
 class Database:
@@ -81,8 +83,14 @@ def create_database_if_missing() -> None:
 
 
 def migrate() -> list[str]:
-    """Runs the migration files that have not run yet, in the order of their names."""
+    """Runs the migration files that have not run yet, in the order of their names.
+
+    On PostgreSQL they are saved all together or not at all, and a second server waits for the first.
+    """
     with connect() as db:
+        if db.postgres:  # before anything: two servers must not even make the first table together
+            db.execute("SET LOCAL lock_timeout = '60s'")  # a start never hangs for ever
+            db.execute("SELECT pg_advisory_xact_lock(:key)", key=MIGRATION_LOCK)
         return run_migrations(db)
 
 
@@ -95,8 +103,12 @@ def run_migrations(db: Database, only: Collection[str] | None = None) -> list[st
         if file.name in done or (only is not None and file.name not in only):
             continue
         statements = re.sub(r"--.*", "", file.read_text(encoding="utf-8")).split(";")
-        for statement in filter(str.strip, statements):
-            db.execute(statement)
+        try:
+            for statement in filter(str.strip, statements):
+                db.execute(statement)
+        except (psycopg.Error, sqlite3.Error):
+            print(f"Database change {file.name} failed.")  # the file, never the driver's own text
+            raise
         db.execute("INSERT INTO schema_migrations (name) VALUES (:name)", name=file.name)
         applied.append(file.name)
     return applied

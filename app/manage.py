@@ -23,11 +23,11 @@ def why_the_database_failed(error: psycopg.Error | sqlite3.Error) -> str:
     """Never repeats the driver's own text: with a mistyped address it can quote part of the password."""
     text = str(error)
     if "password" in text:
-        reason = "The password is missing or wrong: set ISLAMMOB_DATABASE_PASSWORD in the file .env."
+        reason = "The password is missing or wrong: set ISLAMMOB_DATABASE_PASSWORD (in .env, or on the host)."
     elif "Connection refused" in text or "No such file" in text:
         reason = "PostgreSQL is not running."
     else:
-        reason = "Check ISLAMMOB_DATABASE_URL in .env, and that PostgreSQL is running."
+        reason = "Check ISLAMMOB_DATABASE_URL (in .env, or on the host), and that PostgreSQL is running."
     return f"Cannot use the database. {reason}"
 
 

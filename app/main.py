@@ -1,11 +1,11 @@
 import logging
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app import app_settings, auth, files, mushafs
+from app import app_settings, auth, files, mushafs, ready
 from app.guards import Guards
 from app.settings import settings
 
@@ -51,3 +51,12 @@ app.include_router(files.admin)
 def health() -> dict[str, str]:
     """Is the server up, and which environment is it?"""
     return {"status": "ok", "environment": settings.environment}
+
+
+@app.get("/health/ready", responses={503: {"description": "Not ready"}})
+def health_ready() -> dict[str, str]:
+    """Can it do its work: database, its tables, the files folder? For the host's health check."""
+    if problem := ready.problem():
+        logging.getLogger("uvicorn.error").warning("Not ready: %s.", problem)
+        raise HTTPException(503, "Not ready")
+    return health()
