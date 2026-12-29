@@ -90,7 +90,7 @@ class Token(BaseModel):
     expires_at: str
 
 
-def _source(request: Request) -> str:
+def source_of(request: Request) -> str:
     """Who is trying. Behind a proxy, uvicorn puts the visitor's address here, only for a proxy it trusts."""
     host = request.client.host if request.client else ""
     try:
@@ -132,7 +132,7 @@ def login(body: Login, request: Request) -> Token:
         admin = db.one("SELECT email, password_hash FROM admin")
     if not admin:
         raise HTTPException(503, "No admin account has been made on the server")
-    if not _take_a_try(attempt, _source(request), now):
+    if not _take_a_try(attempt, source_of(request), now):
         raise HTTPException(429, "Too many wrong tries. Wait 15 minutes.")
 
     # The password is checked also for a wrong email, so both take the same time.

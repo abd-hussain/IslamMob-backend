@@ -18,6 +18,7 @@ os.environ.update(
     ISLAMMOB_FILES_DIR="/nonexistent/files_test",
     ISLAMMOB_MAX_UPLOAD_MB="1",
     ISLAMMOB_FIREBASE_PROJECT="",  # no test may reach a real project
+    ISLAMMOB_INVITE_URL="",
 )
 
 import pytest  # noqa: E402
@@ -30,7 +31,10 @@ from app.settings import settings  # noqa: E402
 
 EMAIL = "admin@example.org"
 PASSWORD = "only-for-the-tests"  # not a real password
-TABLES = ("schema_migrations", "app_settings", "admin", "admin_tokens", "login_failures", "mushafs", "files")
+TABLES = (
+    "schema_migrations", "app_settings", "admin", "admin_tokens", "login_failures", "mushafs", "files",
+    "referral_codes", "referred_installs",
+)
 
 
 def empty_test_database(db: Database) -> None:

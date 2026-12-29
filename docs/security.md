@@ -15,6 +15,17 @@
 
 Looked at and left as it is: tokens (random, only their hash is saved, 8 hours, logout), password storage (scrypt), upload checks (sign-in, type and size before the body is read; size also while it arrives), file names (only a SHA-256 and a known ending; no path can leave the folder), CORS (only listed addresses, never `*`), SQL (values are never pasted into a query), errors (no typed value sent back, a 500 says nothing).
 
+## Invitations (added after that review, `tests/test_referrals.py`)
+
+The first routes where anybody can write to the database (`docs/api.md`, section 4).
+
+- **Kept:** codes, counts, times, and SHA-256 hashes of random numbers the app made up. No name, number, contact, device id or address. A counted install is saved without its code.
+- **The key has one exact shape** (64 hex characters), so a phone number, email or device id sent by mistake is refused and not saved.
+- **Limits:** one count for each key, none for one's own code, and from one address 30 new codes and 30 counted installs in a clock hour. Addresses are held in memory only.
+- **Counts can be faked:** anybody can make up keys, and many addresses get many times the limit. Nothing may be rewarded for them. Stopping that needs the stores' app checks (App Attest, Play Integrity).
+- **Rows can pile up** the same way. No name or file is in them, and nothing deletes them.
+- Behind a proxy without `FORWARDED_ALLOW_IPS` (point 3 below), all phones share these limits.
+
 ## Left: before the server goes on the internet
 
 **High: without these it must not go online.** They belong to choosing and preparing the host.

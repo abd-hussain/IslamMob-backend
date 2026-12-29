@@ -12,9 +12,9 @@ HTTPS_ONLY = "max-age=31536000"
 MAX_BODY_BYTES = 64 * 1024
 # The one route with larger bodies. It checks the sign-in first and has its own limit, see app/files.py.
 UPLOAD_PATH = "/v1/admin/files"
-# An old update answer could force or hide an update, an old Mushaf list could hide a withdrawal, and admin
-# answers hold tokens and settings.
-NEVER_STORED = ("/v1/app-settings", "/v1/mushafs", "/v1/admin")
+# An old update answer could force or hide an update, an old Mushaf list could hide a withdrawal, invitation
+# answers belong to one install, and admin answers hold tokens and settings.
+NEVER_STORED = ("/v1/app-settings", "/v1/mushafs", "/v1/referrals", "/v1/admin")
 
 
 class Guards:
