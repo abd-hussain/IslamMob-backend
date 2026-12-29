@@ -2,7 +2,9 @@
 
 Two rules protect the reader, and every route here keeps them:
 - Nothing new reaches phones without a passed review of the Islamic Reviewer.
-- A copy that was published is never changed. A correction is a new copy.
+- A copy that was published is never changed. A correction is a new copy. The one exception is the
+  riwayah, a label beside the Quran file: it can be changed while the copy is hidden, and then needs a
+  new passed review.
 
 Every change is written only if the copy still has the `revision` it was read with.
 """
@@ -47,6 +49,7 @@ class Mushaf(BaseModel):
     name: str
     description: str
     language: str
+    riwayah: str | None
     preview_url: str | None
     pdf: Pdf
     sorah_to_page_numbers: dict[str, int]
@@ -107,6 +110,8 @@ class CopyContent(Body):
     sorah_to_page_numbers: dict[str, int]
     juz_to_page_numbers: dict[str, int]
     position: int
+    # May be left out: then the saved one stays, so a caller that does not know the field never erases it.
+    riwayah: str | None = None
 
 
 class NewReview(Body):
@@ -167,7 +172,7 @@ def _sizes(db: Database) -> dict[str, int]:
 
 
 def saved_content(row: Any) -> dict[str, Any]:
-    """The eight fields of CopyContent, as saved."""
+    """The fields of CopyContent, as saved."""
     content = {field: row[field] for field in CopyContent.model_fields}
     for field in PAGE_LISTS:
         content[field] = json.loads(content[field])
@@ -181,6 +186,7 @@ def _phone_fields(row: Any, sizes: dict[str, int]) -> dict[str, Any]:
         "name": content["name"],
         "description": content["description"],
         "language": content["language"],
+        "riwayah": content["riwayah"],
         "preview_url": files.url(content["preview_file"]) if content["preview_file"] else None,
         "pdf": {
             "url": files.url(content["pdf_file"]),
@@ -279,8 +285,10 @@ def _answer(db: Database, mushaf_id: str) -> Copy:
 
 def check_field(field: str, value: Any, sizes: dict[str, int]) -> None:
     """The rule of one field, see the table in docs/api.md."""
-    if field in ("name", "description"):
-        longest = 100 if field == "name" else 500
+    if field == "riwayah" and value is None:
+        return  # not entered yet
+    if field in ("name", "description", "riwayah"):
+        longest = 500 if field == "description" else 100
         if not (value.strip() and len(value) <= longest and _can_be_saved(value)):
             raise _wrong("body", field, f"Text, 1 to {longest} characters, not only spaces")
     elif field == "language":
@@ -314,6 +322,8 @@ def for_the_database(content: dict[str, Any]) -> dict[str, Any]:
 @admin.put("/mushafs/{id}", responses={201: {"model": Copy}})
 def save_mushaf(id: str, new: CopyContent, response: Response) -> Copy:
     content = new.model_dump()
+    if "riwayah" not in new.model_fields_set:
+        del content["riwayah"]
     with connect() as db:
         rows = all_rows(db)
         sizes = _sizes(db)
@@ -325,8 +335,14 @@ def save_mushaf(id: str, new: CopyContent, response: Response) -> Copy:
         else:
             saved = saved_content(row)
             changed = {field: value for field, value in content.items() if value != saved[field]}
-        if row is not None and set(changed) - {"position"} and row["published_at"] is not None:
-            raise HTTPException(409, "A published copy is never changed: save the correction as a new copy")
+        if row is not None and row["published_at"] is not None:
+            locked = set(changed) - {"position"}
+            if locked == {"riwayah"} and state_of(row) == "hidden":
+                locked = set()
+            if locked == {"riwayah"} and state_of(row) == "published":
+                raise HTTPException(409, "Hide the copy before changing its riwayah")
+            if locked:
+                raise HTTPException(409, "A published copy is never changed: save the correction as a new copy")
         for field, value in changed.items():
             check_field(field, value, sizes)
 

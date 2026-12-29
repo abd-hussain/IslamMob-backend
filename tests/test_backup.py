@@ -502,6 +502,28 @@ def test_a_later_failed_review_that_would_be_undone_is_named_before_the_question
     ]
 
 
+def test_a_riwayah_that_would_go_back_is_named_before_the_question(
+    filled: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    saved = backup.backup(str(tmp_path / "backups"))
+    copy = saved_copy(filled, "b_good_copy")
+    fields = (
+        "name", "description", "language", "preview_file", "pdf_file", "position",
+        "sorah_to_page_numbers", "juz_to_page_numbers",
+    )
+    content = {field: copy[field] for field in fields}
+    hide(filled, "b_good_copy")
+    answer = filled.put("/v1/admin/mushafs/b_good_copy", json={**content, "riwayah": "رواية حفص عن عاصم"})
+    assert answer.status_code == 200
+    review(filled, "b_good_copy")
+    show(filled, "b_good_copy")
+
+    assert warnings(saved, monkeypatch, capsys) == [
+        "WARNING: the riwayah of these Quran copies changed since this backup, and the restore would undo that: "
+        "b_good_copy"
+    ]
+
+
 def test_an_older_backup_is_brought_up_to_date(
     filled: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

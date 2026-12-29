@@ -234,6 +234,18 @@ def _failed_reviews_undone(now: Data, saved: Data) -> list[str]:
     )
 
 
+def _riwayah_undone(now: Data, saved: Data) -> list[str]:
+    """Published copies whose riwayah was entered or corrected since the backup: the old label would be back."""
+    then = {copy["id"]: copy for copy in saved.get("mushafs", [])}
+    return sorted(
+        copy["id"]
+        for copy in now.get("mushafs", [])
+        if copy["published_at"] is not None
+        and copy["id"] in then
+        and copy.get("riwayah") != then[copy["id"]].get("riwayah")  # a backup from before the field has none
+    )
+
+
 def _files_on_server() -> set[str]:
     if not settings.files_path.is_dir():
         return set()
@@ -328,6 +340,11 @@ def restore(source: str) -> int:
             print(
                 "WARNING: these Quran copies failed a review since this backup, and the restore would undo that: "
                 f"{', '.join(undone)}"
+            )
+        if labels := _riwayah_undone(now, data):
+            print(
+                "WARNING: the riwayah of these Quran copies changed since this backup, and the restore would undo "
+                f"that: {', '.join(labels)}"
             )
         if not _confirmed(database):
             print("Nothing was restored.")
