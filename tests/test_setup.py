@@ -241,6 +241,7 @@ def test_the_real_commands_from_account_to_answer(database: str, tmp_path: Path)
                         time.sleep(0.1)
                 read = client.get("/health", headers={"Origin": panel})
                 assert read.headers["access-control-allow-origin"] == panel
+                assert "server" not in read.headers  # it does not say what it runs on
                 refused = client.get("/health", headers={"Origin": "https://evil.example"})
                 assert "access-control-allow-origin" not in refused.headers
                 token = client.post(
@@ -255,6 +256,14 @@ def test_the_real_commands_from_account_to_answer(database: str, tmp_path: Path)
                 assert answer.headers["Cache-Control"] == "no-store"
                 assert client.post("/v1/admin/login", content=b" " * 100_000).status_code == 413
                 serve_a_mushaf(client, headers)
+
+                # As a proxy on the same computer does, with nothing set: each visitor is counted alone.
+                def try_from(address: str, word: str) -> int:
+                    body = {"email": "admin@example.org", "password": word}
+                    return client.post("/v1/admin/login", json=body, headers={"X-Forwarded-For": address}).status_code
+
+                assert [try_from("203.0.113.9", "a-wrong-password") for _ in range(6)] == [401] * 5 + [429]
+                assert try_from("198.51.100.7", password) == 200
         finally:
             os.killpg(server.pid, signal.SIGTERM)
             server.wait(timeout=30)
@@ -263,3 +272,4 @@ def test_the_real_commands_from_account_to_answer(database: str, tmp_path: Path)
     assert "Application startup complete" in written
     assert "/v1/app-settings" not in written and "/health" not in written  # no request log, so no IP addresses
     assert password not in written and token not in written
+    assert "203.0.113.9" not in written and "198.51.100.7" not in written

@@ -16,9 +16,9 @@ case "$1" in
   test) shift; exec "$ENV/bin/python" -m pytest -q "$@" ;;
   start)
     "$ENV/bin/python" -m app.manage migrate
-    exec "$ENV/bin/python" -m uvicorn app.main:app --reload --port "${PORT:-8000}" ;;
+    exec "$ENV/bin/python" -m uvicorn app.main:app --reload --no-server-header --port "${PORT:-8000}" ;;
   create-admin | import | compare) exec "$ENV/bin/python" -m app.manage "$1" ;;
-  check)  # analysis, then a build with only the packages the server itself needs
+  check)  # analysis, a build with only the packages the server itself needs, and their known problems
     "$ENV/bin/pip" install -q --disable-pip-version-check -r requirements-check.txt
     "$ENV/bin/ruff" check .
     BUILD=$(mktemp -d)
@@ -26,6 +26,9 @@ case "$1" in
     python3 -m venv "$BUILD"
     "$BUILD/bin/pip" install -q --disable-pip-version-check -r requirements.txt
     "$BUILD/bin/python" -c "import app.manage; from app.main import app; app.openapi()"
-    echo "Analysis and build passed." ;;
+    # The server needs neither, and the old ones that some Pythons bring have problems of their own.
+    "$BUILD/bin/python" -m pip uninstall -q -y --disable-pip-version-check setuptools pip
+    "$ENV/bin/pip-audit" --progress-spinner off --path "$BUILD"/lib/python*/site-packages
+    echo "Analysis, build and package check passed." ;;
   *) echo "./scripts.sh test   or   start   or   create-admin   or   import   or   compare   or   check"; exit 1 ;;
 esac

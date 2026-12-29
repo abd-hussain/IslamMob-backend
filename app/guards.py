@@ -4,6 +4,10 @@ from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.settings import settings
+
+# A browser that has seen this uses only https for this address, for a year.
+HTTPS_ONLY = "max-age=31536000"
 # Far above the largest real JSON body.
 MAX_BODY_BYTES = 64 * 1024
 # The one route with larger bodies. It checks the sign-in first and has its own limit, see app/files.py.
@@ -23,8 +27,13 @@ class Guards:
             return
 
         async def answer(message: Message) -> None:
-            if message["type"] == "http.response.start" and scope["path"].startswith(NEVER_STORED):
-                MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-Content-Type-Options"] = "nosniff"  # an answer is only what its type says
+                if settings.environment == "production":
+                    headers["Strict-Transport-Security"] = HTTPS_ONLY
+                if scope["path"].startswith(NEVER_STORED):
+                    headers["Cache-Control"] = "no-store"
             await send(message)
 
         if scope["method"] == "POST" and scope["path"] == UPLOAD_PATH:
