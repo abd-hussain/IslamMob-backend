@@ -1,4 +1,7 @@
-"""Commands run on the server's computer, through scripts.sh: migrate, create-admin, import, compare."""
+"""Commands run on the server's computer, through scripts.sh.
+
+migrate, create-admin, import, compare, backup, restore.
+"""
 
 import getpass
 import sqlite3
@@ -6,12 +9,14 @@ import sys
 
 import psycopg
 
-from app import moving
+from app import backup, moving
 from app.auth import MIN_PASSWORD, create_admin
 from app.db import create_database_if_missing, migrate
 from app.settings import settings
 
-COMMANDS = ("migrate", "create-admin", "import", "compare")
+COMMANDS = ("migrate", "create-admin", "import", "compare", "backup", "restore")
+# How many words may follow a command. The others take none.
+ARGUMENTS = {"backup": (0, 1), "restore": (1,)}
 
 
 def why_the_database_failed(error: psycopg.Error | sqlite3.Error) -> str:
@@ -35,15 +40,32 @@ def ask_for_admin() -> None:
     print("Admin account saved. Everyone who was signed in is signed out.")
 
 
-def main(arguments: list[str]) -> int:
-    if len(arguments) != 1 or arguments[0] not in COMMANDS:
-        print(f"Commands: {', '.join(COMMANDS)}")
+def save_or_restore(command: str, folder: str | None) -> int:
+    """Neither runs the migrations first: a backup changes nothing, and a restore makes the tables itself."""
+    print(f"Environment: {settings.environment}")
+    try:
+        if command == "restore":
+            return backup.restore(folder)
+        print(f"Backup made and checked: {backup.backup(folder)}")
+        return 0
+    except OSError as error:
+        print(f"Cannot {command}: {error.strerror}: {error.filename}")
         return 1
-    [command] = arguments
+
+
+def main(arguments: list[str]) -> int:
+    command, *rest = arguments or [""]
+    if command not in COMMANDS or len(rest) not in ARGUMENTS.get(command, (0,)):
+        print(f"Commands: {', '.join(COMMANDS[:-2])}, backup [folder], restore <folder of one backup>")
+        if command == "restore":
+            print(f"Backups are in {backup.default_folder()} unless another folder was given.")
+        return 1
     if command in ("import", "compare") and not settings.firebase_project:
         print("Set ISLAMMOB_FIREBASE_PROJECT in the file .env: the Project ID in the Firebase console.")
         return 1
     try:
+        if command in ARGUMENTS:
+            return save_or_restore(command, rest[0] if rest else None)
         if command == "compare":  # changes nothing, so it makes no database and no tables
             return moving.compare()
         create_database_if_missing()

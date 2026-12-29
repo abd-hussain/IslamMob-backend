@@ -1,8 +1,9 @@
 #!/bin/bash
 # The one place that knows where the Python packages are.
-# ./scripts.sh test | start | create-admin | import | compare | check
+# ./scripts.sh test | start | create-admin | import | compare | backup | restore | check
 # Packages live outside the project, one folder per version of the requirements, so every copy of the code shares them.
 set -e
+CALLED_FROM="$PWD"
 cd "$(dirname "$0")"
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "Python 3.11 or newer is needed."; exit 1; }
 KEY=$(cat requirements.txt requirements-dev.txt | shasum | cut -c1-12)
@@ -18,6 +19,12 @@ case "$1" in
     "$ENV/bin/python" -m app.manage migrate
     exec "$ENV/bin/python" -m uvicorn app.main:app --reload --no-server-header --port "${PORT:-8000}" ;;
   create-admin | import | compare) exec "$ENV/bin/python" -m app.manage "$1" ;;
+  backup | restore)
+    COMMAND="$1"
+    shift
+    # A folder is meant from where the command was typed, not from the project.
+    case "$1" in "" | /* | "~"*) ;; *) set -- "$CALLED_FROM/$1" "${@:2}" ;; esac
+    exec "$ENV/bin/python" -m app.manage "$COMMAND" "$@" ;;
   check)  # analysis, a build with only the packages the server itself needs, and their known problems
     "$ENV/bin/pip" install -q --disable-pip-version-check -r requirements-check.txt
     "$ENV/bin/ruff" check .
@@ -30,5 +37,5 @@ case "$1" in
     "$BUILD/bin/python" -m pip uninstall -q -y --disable-pip-version-check setuptools pip
     "$ENV/bin/pip-audit" --progress-spinner off --path "$BUILD"/lib/python*/site-packages
     echo "Analysis, build and package check passed." ;;
-  *) echo "./scripts.sh test   or   start   or   create-admin   or   import   or   compare   or   check"; exit 1 ;;
+  *) echo "./scripts.sh test   or   start   or   create-admin   or   import   or   compare   or   backup [folder]   or   restore <folder>   or   check"; exit 1 ;;
 esac

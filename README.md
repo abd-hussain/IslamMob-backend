@@ -32,7 +32,28 @@ Run `import` before adding any copy by hand. It says what it could not take, and
 
 **Adding a Quran copy without the panel**, signed in the same way: upload the PDF and its preview picture with `POST /v1/admin/files`, save the copy with `PUT /v1/admin/mushafs/{id}`, record the Islamic Reviewer's result with `.../review`, then `.../publish`. The rules are in `docs/api.md`, section 5. Phones read `GET /v1/mushafs`.
 
-Uploaded files are kept outside the project, in `~/IslamMob-data/files_dev` (`ISLAMMOB_FILES_DIR`). Back that folder up together with the database.
+Uploaded files are kept outside the project, in `~/IslamMob-data/files_dev` (`ISLAMMOB_FILES_DIR`). `./scripts.sh backup` saves them together with the database.
+
+## Backup and restore
+
+```bash
+./scripts.sh backup                      # saves the database and the files, then checks the copy
+./scripts.sh restore <folder of backup>  # puts it back; `backup` prints the folder's name
+```
+
+**Backup.** Each one is a new folder in `~/IslamMob-data/backups_of_files_dev` (beside the files folder). The server may keep running. The folder gets its name only after it was read back and every file matched its SHA-256. A file that is in the database but missing or damaged stops the backup, with its name: upload that file again, then repeat. Old backups are never deleted.
+
+A backup on the same Mac does not help if the Mac is lost. To write it to another disk: `./scripts.sh backup /Volumes/MyDisk/islammob`. A backup holds the admin's email and password hash, so keep it private and never put it in git.
+
+**Restore.** Stop the server first. Then:
+
+- A broken or changed backup is refused before anything is touched.
+- A backup of development is never restored into production, nor the other way round.
+- If the server already holds data, you must type `replace <database name>`. The database then holds exactly what the backup held. This happens all at once or not at all. Files are only added or repaired, never deleted.
+- A backup made before a Quran copy was withdrawn is refused, so that the copy is not shown again. If there is no newer one: point `ISLAMMOB_DATABASE_URL` at a new, empty database, restore there, and withdraw the copy again before you start the server.
+- A copy that was only hidden since the backup **is** shown again. The command names it before you confirm.
+- Everyone signs in to the panel again, with the password of the day of the backup. `./scripts.sh create-admin` sets a new one.
+- Afterwards, look at the app settings and the Quran list in the panel: they are those of that day.
 
 ## Test
 

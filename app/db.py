@@ -5,7 +5,7 @@ Write SQL that both understand, with `:name` for values. Tables are made by the 
 
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -24,10 +24,10 @@ SQLITE = "sqlite:///"
 class Database:
     def __init__(self, connection: Any, postgres: bool) -> None:
         self._connection = connection
-        self._postgres = postgres
+        self.postgres = postgres
 
     def execute(self, query: str, **values: Any) -> Any:
-        if not self._postgres:
+        if not self.postgres:
             return self._connection.execute(query, values)
         query = re.sub(r"(?<![:\w]):([a-z_]\w*)", r"%(\1)s", query)
         return self._connection.execute(query, values or None)
@@ -82,16 +82,21 @@ def create_database_if_missing() -> None:
 
 def migrate() -> list[str]:
     """Runs the migration files that have not run yet, in the order of their names."""
-    applied = []
     with connect() as db:
-        db.execute("CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)")
-        done = {row["name"] for row in db.execute("SELECT name FROM schema_migrations").fetchall()}
-        for file in sorted(MIGRATIONS.glob("*.sql")):
-            if file.name in done:
-                continue
-            statements = re.sub(r"--.*", "", file.read_text(encoding="utf-8")).split(";")
-            for statement in filter(str.strip, statements):
-                db.execute(statement)
-            db.execute("INSERT INTO schema_migrations (name) VALUES (:name)", name=file.name)
-            applied.append(file.name)
+        return run_migrations(db)
+
+
+def run_migrations(db: Database, only: Collection[str] | None = None) -> list[str]:
+    """The same, in a transaction that is already open. `only`: run no other files than these."""
+    applied = []
+    db.execute("CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)")
+    done = {row["name"] for row in db.execute("SELECT name FROM schema_migrations").fetchall()}
+    for file in sorted(MIGRATIONS.glob("*.sql")):
+        if file.name in done or (only is not None and file.name not in only):
+            continue
+        statements = re.sub(r"--.*", "", file.read_text(encoding="utf-8")).split(";")
+        for statement in filter(str.strip, statements):
+            db.execute(statement)
+        db.execute("INSERT INTO schema_migrations (name) VALUES (:name)", name=file.name)
+        applied.append(file.name)
     return applied
