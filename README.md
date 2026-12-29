@@ -48,6 +48,10 @@ The security review, and what must be done before the server goes on the interne
 
 To try the server without PostgreSQL, set `ISLAMMOB_DATABASE_URL=sqlite:///try.db` in `.env`.
 
+## On a host
+
+`Dockerfile` is the production server in one image; the check on GitHub builds it, starts it once and publishes nothing. The settings it needs, and the comparison of hosts: `docs/hosting.md`.
+
 ## Development and production
 
 Each has its own settings, database and files folder. The server refuses to start when they are mixed up:
