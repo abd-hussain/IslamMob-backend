@@ -148,6 +148,9 @@ Errors: 404 not filled in yet, 422 unknown platform.
 
 Every field below is always there, and both arrays may be empty. Only imported copies can have `description: ""` or `preview_url: null`: show no text or no picture.
 
+- **`riwayah`** (text or `null`): the copy's riwayah as the founder typed it, such as `رواية حفص عن عاصم`, written in the copy's `language`. `null` until it is entered: show nothing. **Never guess one** from the name or the file.
+- **`pdf.size_bytes`** (whole number): the file size in bytes. The server counts it from the file it stored; nobody types it.
+
 ```text
 GET /v1/mushafs
 ```
@@ -160,6 +163,7 @@ GET /v1/mushafs
       "name": "Example Mushaf",
       "description": "Short description",
       "language": "ar",
+      "riwayah": "رواية حفص عن عاصم",
       "preview_url": "https://api.example.org/v1/files/<sha256>.jpg",
       "pdf": {
         "url": "https://api.example.org/v1/files/<sha256>.pdf",
@@ -299,12 +303,13 @@ Errors: 401, 409 the higher minimum is not confirmed, 422 unknown platform, a ve
 | `draft` | Never published, not checked | `true` | Edit, review, delete |
 | `checked` | Never published, review passed | `true` | Edit, review, publish, delete |
 | `published` | Phones see it | `false` | Hide, withdraw. An imported copy with no review also takes its first review |
-| `hidden` | Was published, or imported without being shown. Phones that have it keep it | `true` | Review, publish again if the last review passed, withdraw |
+| `hidden` | Was published, or imported without being shown. Phones that have it keep it | `true` | Enter or correct the `riwayah`, review, publish again if the last review passed, withdraw |
 | `withdrawn` | It had a mistake. **Phones remove it** | `true` | Nothing, for good. Only its `position`, `replaced_by` and `replacement_coming` can change |
 
 - **A new copy starts as `draft`, with `hidden: true`.**
 - **Nothing new is published without the reviewer's result:** publish answers 409 unless the copy's last review is `passed`, and no other route shows a copy to phones. The one exception is the first import into an empty list, which takes over what version 2.1.0 already shows (section 8).
-- **A copy that has been published is never replaced:** its PDF, page lists, texts, language and preview stay as they are, also while hidden or withdrawn. Only `position` can change (and, once withdrawn, `replaced_by` and `replacement_coming`). A correction is a new copy with a new `id`; the old one is hidden or withdrawn. It can never be deleted.
+- **A copy that has been published is never replaced:** its PDF, page lists, texts, language and preview stay as they are, also while hidden or withdrawn. Only `position` can change (and, while hidden, `riwayah`, below; once withdrawn, `replaced_by` and `replacement_coming`). A correction is a new copy with a new `id`; the old one is hidden or withdrawn. It can never be deleted.
+- **`riwayah` of a copy that was published** (also an imported one): it is a label beside the Quran file, so no new copy is needed. While the copy is `hidden`, it can be entered, corrected or cleared (`null`). That removes the review, like any change the reviewer has not seen: **hide, save the `riwayah`, record the review, publish**. Phones that have the copy keep it meanwhile. While `published`, a change is 409; a `withdrawn` copy never changes. Hiding the replacement of a withdrawn copy has an effect on phones: see "hide".
 - **`revision`** starts at 1 and goes up with every saved change (edit, review, publish, hide, withdraw). Review, publish and withdraw send the `revision` they were looking at; an old one gets **409 and changes nothing**. The panel then loads the copy again and the founder looks at it again.
 
 ### When a downloaded copy has a mistake
@@ -313,6 +318,7 @@ Decided by the founder: phones remove it and require the corrected copy.
 
 - **A mistake in the Quran file or its page numbers:** upload the corrected file (page numbers alone need no new file), save a new copy, record its review, publish it, then **withdraw** the old copy and name the new one in `replaced_by`. If the correction is not ready, withdraw at once with `replaced_by: null` and `replacement_coming: true`, and name it later. If there will be none, send `replacement_coming: false`.
 - **A mistake only in the name, description or preview:** the downloaded Quran is right. Publish a new copy and **hide** the old one.
+- **A mistake only in the `riwayah` label:** no new copy. Hide, correct it, record the review, publish again (above). If the Quran file itself is of another riwayah than it should be, that is a mistake in the file.
 - **The same PDF under two ids:** before a withdrawal, the panel shows the other copies with the same `pdf.sha256` and asks about each. If the Quran file itself is wrong, withdraw them all. If only the page numbers were wrong, the corrected copy rightly uses the same PDF: **never withdraw by the file alone**.
 - **Publishing a PDF that a withdrawn copy had** needs a confirmation (publish, below).
 - Version 2.1.0 reads Firebase, so withdrawing does not reach it (section 8).
@@ -333,6 +339,7 @@ GET /v1/admin/mushafs
       "name": "Example Mushaf",
       "description": "Short description",
       "language": "ar",
+      "riwayah": null,
       "preview_url": "https://api.example.org/v1/files/<sha256>.jpg",
       "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"},
       "preview_file": "<sha256>.jpg",
@@ -369,13 +376,16 @@ Creates (201) or replaces (200) one copy, and answers with the copy object. Uplo
   "pdf_file": "<sha256>.pdf",
   "sorah_to_page_numbers": {"quranSorahName1": 1, "quranSorahName2": 2},
   "juz_to_page_numbers": {"1": 1, "2": 22},
-  "position": 1
+  "position": 1,
+  "riwayah": "رواية حفص عن عاصم"
 }
 ```
 
-**All eight fields are required**, and none may be `null`. Any other field is a 422, also `hidden`: only publish, hide, withdraw and a failed review change it. Numbers are not accepted as text, nor text as numbers.
+**The first eight fields are required**, and none may be `null`. `riwayah` is the ninth and may be left out. Any other field is a 422, also `hidden` (only publish, hide, withdraw and a failed review change it) and any file size (the server counts it from the stored file). Numbers are not accepted as text, nor text as numbers.
 
 One exception: a value equal to the saved one is always accepted, also an imported `description: ""` or `preview_file: null`. So the `position` of an imported copy can still change.
+
+**`riwayah`:** left out, the saved one stays (a new copy has `null`). `null` clears it. An empty text is refused: send `null`. The server never fills it in. A change removes the review.
 
 | Field | Rule |
 |---|---|
@@ -387,17 +397,18 @@ One exception: a value equal to the saved one is always accepted, also an import
 | `sorah_to_page_numbers` | Exactly the keys `quranSorahName1` to `quranSorahName114` |
 | `juz_to_page_numbers` | Exactly the keys `1` to `30` |
 | `position` | Whole number, 1 to 1000. Lower is shown first. It need not be unique: equal numbers are ordered by `id` |
+| `riwayah` | Optional. Text, 1 to 100 characters, not only spaces, or `null`. In the copy's `language` |
 
 - A **new** `id` is 3 to 40 of `a-z 0-9 _ -`, starting with a letter or digit. Phones use it as the file name, and it cannot be changed.
 - **Imported** ids stay exactly as today's `fieldName`, or phones will not recognise a Mushaf they already have. They follow the wider phone rule (section 7).
 - Pages are whole numbers, 1 or higher, never going backwards: `"2"` and `2.0` are refused, because they can crash the app's Quran navigation. (The example is shortened and would be refused.)
 - On a copy never published, any change except `position` removes its review: it is `draft` again. Sending what is already saved changes nothing.
 
-Errors: 401, 409 a change other than `position` to a published, hidden or withdrawn copy, or the copy was changed by another request at the same moment (review, publish, withdraw and delete can answer this too: load the list again), 422 also for an unknown file name or a wrong file type.
+Errors: 401, 409 a change other than `position` to a published, hidden or withdrawn copy (except `riwayah` while hidden), or the copy was changed by another request at the same moment (review, publish, withdraw and delete can answer this too: load the list again), 422 also for an unknown file name or a wrong file type.
 
 ### `POST /v1/admin/mushafs/{id}/review`
 
-Records the result of the Islamic Reviewer's check of the whole copy: id, texts, language, preview, PDF and page lists.
+Records the result of the Islamic Reviewer's check of the whole copy: id, texts, language, riwayah, preview, PDF and page lists.
 
 Decided by the founder: the founder records the reviewer's result in the panel. Without a `passed` result the copy cannot be published.
 
@@ -426,6 +437,7 @@ Answers 200 with the copy object (new `revision`):
   "name": "Example Mushaf",
   "description": "Short description",
   "language": "ar",
+  "riwayah": "رواية حفص عن عاصم",
   "preview_url": "https://api.example.org/v1/files/<sha256>.jpg",
   "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"},
   "preview_file": "<sha256>.jpg",
@@ -478,6 +490,7 @@ Answers 200 with the copy object: `published`, `hidden: false`. A copy already p
   "name": "Example Mushaf",
   "description": "Short description",
   "language": "ar",
+  "riwayah": "رواية حفص عن عاصم",
   "preview_url": "https://api.example.org/v1/files/<sha256>.jpg",
   "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"},
   "preview_file": "<sha256>.jpg",
@@ -544,6 +557,7 @@ Answers 200 with the copy object:
   "name": "Example Mushaf",
   "description": "Short description",
   "language": "ar",
+  "riwayah": "رواية حفص عن عاصم",
   "preview_url": "https://api.example.org/v1/files/<sha256>.jpg",
   "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"},
   "preview_file": "<sha256>.jpg",
@@ -590,7 +604,7 @@ The body is the file itself (not a form), with `Content-Type` `application/pdf`,
 | Table | Columns |
 |---|---|
 | `app_settings` | `platform` (key), `latest_version`, `min_supported_version`, `updated_at` |
-| `mushafs` | `id` (key), `name`, `description`, `language`, `preview_file`, `pdf_file`, `sorah_to_page_numbers`, `juz_to_page_numbers`, `hidden`, `position`, `revision`, `review_result`, `review_date`, `review_note`, `published_at`, `withdrawn_at`, `replaced_by`, `replacement_coming`, `updated_at` |
+| `mushafs` | `id` (key), `name`, `description`, `language`, `preview_file`, `pdf_file`, `sorah_to_page_numbers`, `juz_to_page_numbers`, `hidden`, `position`, `revision`, `review_result`, `review_date`, `review_note`, `published_at`, `withdrawn_at`, `replaced_by`, `replacement_coming`, `updated_at`, `riwayah` |
 | `files` | `name` (key), `content_type`, `size_bytes`, `created_at` |
 | `admin` | `email`, `password_hash` |
 | `admin_tokens` | `token_hash`, `expires_at` |
@@ -663,6 +677,11 @@ The app saves `size_bytes` and `sha256` by `id`, for the chosen Mushaf and for e
 
 A Mushaf's values are **known** when the fresh or saved server list has its `id`, or else when the phone has kept them.
 
+### The riwayah
+
+- `riwayah` is **never needed for a valid list**: missing (a list saved before the field existed), `null` or not text means "show none", and nothing else changes.
+- Show it only from the newest saved list: when that list has no such `id`, show none. So a wrong label is gone once its copy is hidden to correct it.
+
 ### Page lists of the chosen Mushaf
 
 When a list loads and holds the chosen `id` with both page lists complete and in whole numbers, **replace the two saved page lists**. **Keep the last page, the bookmarks and the choice.** Write only those two values: `setQuranCopyInDB` as used today also sets the last page back to 1. Otherwise keep the saved page lists.
@@ -710,6 +729,7 @@ Version 2.1.0 reads Firebase and will keep doing so. **Remove, rename or move no
    - It downloads each PDF from `attachmentLocation` and each preview image from `previewImage`, `https` only, and saves them on the server.
    - It keeps `fieldName` as `id`. `position` is 1, 2, 3 and so on in the order of the Firestore document names, the order 2.1.0 shows. **A missing `hidden` means visible.**
    - **Only a first run publishes.** When the server has no Mushaf copy at all, a visible document becomes a `published` copy and a hidden one a `hidden` copy. Every copy a later run adds is `hidden`, also if Firebase shows it. A `hidden` copy needs a passed review before it can be published. All of them get `published_at` (the time of the import), `revision: 1` and `review: null`. Neither can be replaced or deleted.
+   - **`riwayah` is not imported:** Firebase holds none, so every imported copy has `null` until the founder enters it (hide, save, review, publish: section 5). It is not guessed from the name, and the comparison does not look at it.
    - **Missing values** (allowed for imported copies only). `description` missing or blank: `""`. `previewImage` missing or empty: no preview (`null`). A missing or empty `fieldName`, `name_referance`, `language`, `attachmentLocation` or page list breaks a rule (below). A `previewImage` that is there but cannot be downloaded or is not an image breaks one too.
    - A `version` document whose two versions are not both there and valid (section 5) is named and not imported; that platform answers 404, so no popup.
    - A real value longer than a limit of section 5: the limit is widened, not the value cut.
@@ -726,7 +746,8 @@ Version 2.1.0 reads Firebase and will keep doing so. **Remove, rename or move no
 
 4. Connect the development app to the development server, and test it with the server switched off.
 5. Before any release uses the server: a production host with `https` is chosen, filled by the same import and checked by the same script. The founder's Mac is not a production server. **The import brings no reviews and no withdrawals** (a copy withdrawn in development arrives only `hidden`), so before the release, in production:
-   - record the reviewer's result for every copy again;
+   - enter every copy's `riwayah` first (hide the copy, save it), so that one review covers it;
+   - record the reviewer's result for every copy again, and publish the copies hidden for the `riwayah`;
    - then withdraw again every copy withdrawn in development, with the same `replaced_by` and `replacement_coming`;
    - check that `GET /v1/mushafs` gives the same `withdrawn` entries on both servers.
 6. Release. From then on there are two places.

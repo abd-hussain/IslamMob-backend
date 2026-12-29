@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import clock, mushafs
-from app.db import connect
+from app.db import connect, migrate
 
 DOC = (Path(__file__).parent.parent / "docs" / "api.md").read_text(encoding="utf-8")
 ADMIN = "/v1/admin/mushafs"
@@ -139,6 +139,7 @@ def test_from_upload_to_the_phone(client: TestClient, admin: TestClient) -> None
         "name": "Example Mushaf",
         "description": "Short description",
         "language": "ar",
+        "riwayah": None,
         "preview_url": f"http://localhost:8000/v1/files/{content['preview_file']}",
         "pdf": {
             "url": f"http://localhost:8000/v1/files/{content['pdf_file']}",
@@ -246,6 +247,114 @@ def test_a_published_copy_is_never_changed_or_deleted(client: TestClient, admin:
     assert moved.status_code == 200
     assert moved.json() == {**before, "position": 9, "revision": before["revision"] + 1,
                             "updated_at": moved.json()["updated_at"]}
+
+
+HAFS, WARSH = "رواية حفص عن عاصم", "رواية ورش عن نافع"
+
+
+def test_the_riwayah_reaches_the_phone_as_entered_and_is_never_guessed(client: TestClient, admin: TestClient) -> None:
+    published(admin, "without", name=HAFS)  # a name that says it is not taken for the field
+    published(admin, "with_it", riwayah=WARSH, position=2)
+    assert [mushaf["riwayah"] for mushaf in phone(client)["mushafs"]] == [None, WARSH]
+    assert [copy_of(admin, id)["riwayah"] for id in ("without", "with_it")] == [None, WARSH]
+
+
+def test_a_save_without_the_riwayah_keeps_it_and_null_clears_it(admin: TestClient) -> None:
+    content = body(admin)  # as the panel sends it today: no riwayah
+    save(admin, "abc", {**content, "riwayah": HAFS})
+    before = review(admin, "abc").json()
+    assert save(admin, "abc", content).json() == before
+    moved = save(admin, "abc", {**content, "position": 7}).json()
+    assert (moved["riwayah"], moved["state"]) == (HAFS, "checked")
+
+    cleared = save(admin, "abc", {**content, "position": 7, "riwayah": None}).json()
+    assert (cleared["riwayah"], cleared["state"], cleared["review"]) == (None, "draft", None)
+
+
+def test_a_change_of_riwayah_needs_a_new_review(admin: TestClient) -> None:
+    content = body(admin)
+    save(admin, "abc", content)
+    review(admin, "abc")
+    changed = save(admin, "abc", {**content, "riwayah": HAFS}).json()
+    assert (changed["riwayah"], changed["state"], changed["review"]) == (HAFS, "draft", None)
+    assert publish(admin, "abc").status_code == 409
+
+
+def test_the_riwayah_of_a_published_copy_is_entered_hidden_and_reviewed(
+    client: TestClient, admin: TestClient
+) -> None:
+    content = body(admin)
+    save(admin, "abc", content)
+    review(admin, "abc")
+    first = publish(admin, "abc").json()
+
+    refused = save(admin, "abc", {**content, "riwayah": HAFS})
+    assert refused.status_code == 409 and refused.json() == {"detail": "Hide the copy before changing its riwayah"}
+    assert copy_of(admin, "abc") == first
+
+    hide(admin, "abc")
+    for riwayah in (WARSH, HAFS):  # a typing mistake can be corrected too
+        entered = save(admin, "abc", {**content, "riwayah": riwayah})
+        assert entered.status_code == 200, entered.text
+        assert (entered.json()["state"], entered.json()["review"], entered.json()["riwayah"]) == (
+            "hidden",
+            None,
+            riwayah,
+        )
+    assert listed(client) == [] and publish(admin, "abc").status_code == 409
+
+    review(admin, "abc")
+    again = publish(admin, "abc").json()
+    assert (again["state"], again["published_at"], again["pdf"]) == ("published", first["published_at"], first["pdf"])
+    assert [mushaf["riwayah"] for mushaf in phone(client)["mushafs"]] == [HAFS]
+    assert save(admin, "abc", content).status_code == 200  # left out: nothing changes
+    assert save(admin, "abc", {**content, "riwayah": None}).status_code == 409
+    assert copy_of(admin, "abc") == again
+
+
+def test_a_riwayah_does_not_unlock_the_rest_of_a_hidden_copy(admin: TestClient) -> None:
+    content = body(admin)
+    save(admin, "abc", content)
+    review(admin, "abc")
+    publish(admin, "abc")
+    hide(admin, "abc")
+    before = copy_of(admin, "abc")
+    for change in ({"name": "Another"}, {"pdf_file": pdf(admin, "two")}):
+        assert save(admin, "abc", {**content, **change, "riwayah": HAFS}).status_code == 409, change
+    assert copy_of(admin, "abc") == before
+
+
+def test_the_riwayah_of_a_withdrawn_copy_never_changes(admin: TestClient) -> None:
+    content = body(admin)
+    save(admin, "abc", content)
+    review(admin, "abc")
+    publish(admin, "abc")
+    withdraw(admin, "abc")
+    before = copy_of(admin, "abc")
+    assert save(admin, "abc", {**content, "riwayah": HAFS}).status_code == 409
+    assert copy_of(admin, "abc") == before
+
+
+def test_an_imported_copy_can_be_given_its_riwayah(client: TestClient, admin: TestClient) -> None:
+    imported(admin, "Madinah.v2", description="", preview_file=None)
+    hide(admin, "Madinah.v2")
+    saved = copy_of(admin, "Madinah.v2")
+    assert saved["riwayah"] is None
+    content = {field: saved[field] for field in mushafs.CopyContent.model_fields}
+    assert save(admin, "Madinah.v2", {**content, "riwayah": HAFS}).status_code == 200
+    review(admin, "Madinah.v2")
+    assert publish(admin, "Madinah.v2").status_code == 200
+    assert [mushaf["riwayah"] for mushaf in phone(client)["mushafs"]] == [HAFS]
+
+
+def test_copies_saved_before_the_riwayah_get_an_empty_one(client: TestClient, admin: TestClient) -> None:
+    file = "003_mushaf_riwayah.sql"
+    with connect() as db:  # the database as it was before that file
+        db.execute("ALTER TABLE mushafs DROP COLUMN riwayah")
+        db.execute("DELETE FROM schema_migrations WHERE name = :name", name=file)
+    imported(admin, "Madinah.v2")
+    assert migrate() == [file]
+    assert [(mushaf["id"], mushaf["riwayah"]) for mushaf in phone(client)["mushafs"]] == [("Madinah.v2", None)]
 
 
 def test_a_draft_can_be_deleted_and_its_files_stay(client: TestClient, admin: TestClient) -> None:
@@ -516,6 +625,12 @@ JUZ = {str(number): number for number in range(1, 31)}
         {"sorah_to_page_numbers": {**PAGES, "quranSorahName114": 2}},
         {"hidden": False},
         {"state": "published"},
+        {"riwayah": ""},
+        {"riwayah": "   "},
+        {"riwayah": "x" * 101},
+        {"riwayah": 5},
+        {"riwayah": "a\x00b"},
+        {"size_bytes": 8},  # counted from the stored file, never typed
     ],
 )
 def test_wrong_fields_are_422_and_save_nothing(admin: TestClient, change: dict) -> None:
