@@ -24,7 +24,7 @@ from app.settings import PRACTICE_NAMES, settings
 FORMAT = 1
 PROJECT = Path(__file__).resolve().parent.parent
 # A table comes before the tables that point to it.
-SAVED = ("app_settings", "admin", "files", "mushafs")
+SAVED = ("app_settings", "admin", "files", "mushafs", "hijri_authorities", "hijri_months")
 # Sign-ins and wrong tries. A restore ends every sign-in, so a token that was signed out never works again.
 NOT_SAVED = ("admin_tokens", "login_failures")
 COLUMN = re.compile(r"[a-z_][a-z0-9_]*")  # names from a backup become part of a query
@@ -246,6 +246,23 @@ def _riwayah_undone(now: Data, saved: Data) -> list[str]:
     )
 
 
+def _hijri_undone(now: Data, saved: Data) -> list[str]:
+    """Announced months entered, corrected or removed since the backup: the old dates would be back."""
+    if "hijri_months" not in now:  # a new database, or one from before the table
+        return []
+
+    def starts(data: Data) -> dict[tuple[str, str, str], str]:
+        rows = data.get("hijri_months", [])
+        return {(row["country"], row["authority"], row["month"]): row["starts_on"] for row in rows}
+
+    today, then = starts(now), starts(saved)
+    return [
+        f"{country}/{authority} {month}"
+        for country, authority, month in sorted(today.keys() | then.keys())
+        if today.get((country, authority, month)) != then.get((country, authority, month))
+    ]
+
+
 def _files_on_server() -> set[str]:
     if not settings.files_path.is_dir():
         return set()
@@ -345,6 +362,11 @@ def restore(source: str) -> int:
             print(
                 "WARNING: the riwayah of these Quran copies changed since this backup, and the restore would undo "
                 f"that: {', '.join(labels)}"
+            )
+        if months := _hijri_undone(now, data):
+            print(
+                "WARNING: these announced Hijri months changed since this backup, and the restore would undo that: "
+                f"{', '.join(months)}"
             )
         if not _confirmed(database):
             print("Nothing was restored.")
