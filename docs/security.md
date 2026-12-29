@@ -40,4 +40,5 @@ Looked at and left as it is: tokens (random, only their hash is saved, 8 hours, 
 
 **Outside this server:** version 2.1.0 keeps reading Firebase, whose security rules nobody has seen (`docs/api.md`, section 9).
 
-**Not covered:** the host (not chosen), a test from the internet, a load test, and the admin panel's own code.
+**Not covered by this review:** the host, a test from the internet and the admin panel's own code.
+The [local load test](load.md) measures how many phones the server answers; it does not test attacks.

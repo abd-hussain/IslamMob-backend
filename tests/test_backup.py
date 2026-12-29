@@ -210,6 +210,7 @@ def new_database(tmp_path: Path) -> Iterator[str]:
     name = "restored_from_nothing_test"
 
     def drop() -> None:
+        db.close_idle()  # a database with an open connection cannot be removed
         with psycopg.connect(make_conninfo(TEST_DATABASE, dbname="postgres"), autocommit=True) as server:
             server.execute(f"DROP DATABASE IF EXISTS {name}")
 

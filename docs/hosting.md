@@ -19,6 +19,7 @@ Set them as environment variables in the host's settings, never in the repositor
 |---|---|
 | `ISLAMMOB_DATABASE_URL` | `postgresql://USER@HOST:5432/islammob`, without the password. The name must not end in `_dev` or `_test`. Over a network add `?sslmode=require`. A host that writes `postgres://`: change it to `postgresql://` |
 | `ISLAMMOB_DATABASE_PASSWORD` | The database password. Secret |
+| `ISLAMMOB_DATABASE_CONNECTIONS` | The most connections the server opens at once, 10 if not set. See "DigitalOcean" |
 | `ISLAMMOB_PUBLIC_URL` | The server's own `https://` address |
 | `ISLAMMOB_ADMIN_ORIGINS` | The admin panel's `https://` address. Empty until the panel is online |
 | `FORWARDED_ALLOW_IPS` | The address of the host's proxy, see below |
@@ -55,6 +56,16 @@ Then follow `docs/api.md`, section 8, step 5 (reviews and withdrawals). Then tes
 ## An address of our own (needed with every host)
 
 The server's address is built into each published app. If it is the host's address (such as `….onrender.com`), leaving that host breaks those apps' connection. **Buy a domain name (about $10 to $15 a year) before the first release that uses the server.**
+
+## DigitalOcean
+
+**The founder's decision (29 December 2026): use the DigitalOcean hosting we already have.** The comparison below was written before it. Which DigitalOcean product and size that is, we don't know yet, and it matters:
+
+- **A Droplet** (a rented computer) keeps the Quran files on its disk and runs this image. PostgreSQL on the same Droplet allows 100 connections by default.
+- **A Managed Database** allows few connections on the small plans. From memory, **not checked**: about 22 with 1 GB of memory, 47 with 2 GB, 97 with 4 GB. The server's default of 10 stays under all of them, also when an update briefly runs the old and the new server side by side.
+- **App Platform** has no disk that stays (from memory, **not checked**), so it could not hold the Quran files as the server is built today.
+
+The server runs as one process, so a faster processor core helps far more than more cores. Measure there before counting on a number: `docs/load.md`.
 
 ## Which host
 
