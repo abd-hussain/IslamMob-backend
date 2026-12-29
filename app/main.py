@@ -12,7 +12,13 @@ from app.settings import settings
 # uvicorn's request log holds the caller's IP address. We keep none, however the server is started.
 logging.getLogger("uvicorn.access").disabled = True
 
-app = FastAPI(title="IslamMob backend")
+# The /docs pages help while building. In production they would only help a stranger look around, and /docs
+# loads its script from another company's server into a page where the admin's token is typed.
+NO_DOCS = {"docs_url": None, "redoc_url": None, "openapi_url": None} if settings.environment == "production" else {}
+
+# No redirect for a last slash: its address is built from what the caller sent, and behind a proxy it can
+# lead to plain http.
+app = FastAPI(title="IslamMob backend", redirect_slashes=False, **NO_DOCS)
 
 # The one added last is outside, so the panel can also read what Guards refuses.
 app.add_middleware(Guards)

@@ -42,7 +42,9 @@ Uploaded files are kept outside the project, in `~/IslamMob-data/files_dev` (`IS
 
 The tests use a throwaway SQLite file and never touch your database. The check on GitHub runs them on PostgreSQL (`ISLAMMOB_TEST_DATABASE_URL`). That database is emptied, so the database that really opens must have a name ending in `_test`.
 
-`./scripts.sh check` analyses the code (ruff) and builds the server with only the packages it needs. GitHub runs `check` and `test` with Python 3.11 and 3.14.
+`./scripts.sh check` analyses the code (ruff), builds the server with only the packages it needs, and fails if one of them has a known security problem (pip-audit, which asks the internet). GitHub runs `check` and `test` with Python 3.11 and 3.14.
+
+The security review, and what must be done before the server goes on the internet: `docs/security.md`.
 
 To try the server without PostgreSQL, set `ISLAMMOB_DATABASE_URL=sqlite:///try.db` in `.env`.
 

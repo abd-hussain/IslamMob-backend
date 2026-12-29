@@ -2,11 +2,13 @@
 
 import hashlib
 import hmac
+import ipaddress
 import re
 import secrets
-from datetime import timedelta
+import threading
+from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -15,7 +17,9 @@ from app.db import connect
 
 SESSION = timedelta(hours=8)
 WINDOW = timedelta(minutes=15)
-MAX_WRONG_TRIES = 5
+MAX_WRONG_TRIES = 5  # from one address
+# From all addresses together: the bound that holds when somebody changes address, or a proxy hides it.
+MAX_WRONG_TRIES_ALL = 50
 MIN_PASSWORD = 12
 MAX_PASSWORD = 1024
 # scrypt cost, one of the settings OWASP recommends (16 MB of memory for each try).
@@ -23,6 +27,12 @@ SCRYPT = {"n": 2**14, "r": 8, "p": 5}
 
 router = APIRouter(prefix="/v1/admin", tags=["admin sign-in"])
 bearer = HTTPBearer(auto_error=False)
+
+# Which address made which saved try. In memory only: an address is never written to the database or a log.
+_sources: dict[str, str] = {}
+_tries_lock = threading.Lock()
+# Each password check takes 16 MB and some of a processor, so only two run at once.
+_checks = threading.BoundedSemaphore(2)
 
 
 def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
@@ -37,7 +47,9 @@ def hash_password(password: str) -> str:
 
 def password_matches(password: str, saved: str) -> bool:
     n, r, p, salt, digest = saved.split("$")
-    return hmac.compare_digest(_scrypt(password, bytes.fromhex(salt), int(n), int(r), int(p)), bytes.fromhex(digest))
+    with _checks:
+        computed = _scrypt(password, bytes.fromhex(salt), int(n), int(r), int(p))
+    return hmac.compare_digest(computed, bytes.fromhex(digest))
 
 
 def token_hash(token: str) -> str:
@@ -78,25 +90,49 @@ class Token(BaseModel):
     expires_at: str
 
 
+def _source(request: Request) -> str:
+    """Who is trying. Behind a proxy, uvicorn puts the visitor's address here, only for a proxy it trusts."""
+    host = request.client.host if request.client else ""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if address.version == 4:
+        return host
+    if address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    # One home or server has a whole /64 of IPv6 addresses, so they count as one.
+    return str(ipaddress.IPv6Network((int(address), 64), strict=False))
+
+
+def _take_a_try(attempt: str, source: str, now: datetime) -> bool:
+    """Saves the try, unless this address, or all of them together, have had too many."""
+    # Counted and saved before the password is checked, so many tries at once cannot pass the limit.
+    with _tries_lock, connect() as db:
+        db.execute("DELETE FROM login_failures WHERE tried_at <= :old", old=clock.stamp(now - WINDOW))
+        db.execute("INSERT INTO login_failures (id, tried_at) VALUES (:id, :now)", id=attempt, now=clock.stamp(now))
+        saved = {row["id"] for row in db.execute("SELECT id FROM login_failures").fetchall()}
+        for gone in _sources.keys() - saved:  # too old, signed in after all, or create-admin ran
+            del _sources[gone]
+        same = sum(1 for other in _sources.values() if other == source)
+        if same >= MAX_WRONG_TRIES or len(saved) > MAX_WRONG_TRIES_ALL:
+            # A refused try is not kept, so it does not make the wait longer.
+            db.execute("DELETE FROM login_failures WHERE id = :id", id=attempt)
+            return False
+        _sources[attempt] = source
+    return True
+
+
 @router.post("/login")
-def login(body: Login) -> Token:
+def login(body: Login, request: Request) -> Token:
     now = clock.utc_now()
     attempt = secrets.token_hex(16)
 
-    # The try is saved before the password is checked, so many tries at once cannot pass the limit.
     with connect() as db:
         admin = db.one("SELECT email, password_hash FROM admin")
-        if admin:
-            db.execute("DELETE FROM login_failures WHERE tried_at <= :old", old=clock.stamp(now - WINDOW))
-            db.execute("INSERT INTO login_failures (id, tried_at) VALUES (:id, :now)", id=attempt, now=clock.stamp(now))
     if not admin:
         raise HTTPException(503, "No admin account has been made on the server")
-
-    with connect() as db:
-        too_many = db.one("SELECT COUNT(*) AS tries FROM login_failures")["tries"] > MAX_WRONG_TRIES
-        if too_many:  # a refused try does not make the wait longer
-            db.execute("DELETE FROM login_failures WHERE id = :id", id=attempt)
-    if too_many:
+    if not _take_a_try(attempt, _source(request), now):
         raise HTTPException(429, "Too many wrong tries. Wait 15 minutes.")
 
     # The password is checked also for a wrong email, so both take the same time.

@@ -80,8 +80,11 @@ Read from `IslamMob-mobile` and checked against its code again on 28 December 20
 - Public routes need no sign-in and take no device id, user id, location or contacts.
 - **Update, Mushaf list and admin answers are never cached:** every answer under `/v1/app-settings`, `/v1/mushafs` and `/v1/admin` carries `Cache-Control: no-store`, errors too (not a 500, which has nothing to keep).
 - A request body over **64 KB** is refused with 413. Only the file upload takes more (`POST /v1/admin/files`).
+- Call every route exactly as written. One with an added last `/` is 404: the server never redirects.
+- Every answer carries `X-Content-Type-Options: nosniff`, and in production `Strict-Transport-Security` (a 500 has neither).
+- `/docs`, `/redoc` and `/openapi.json` exist only in development.
 - **Development and production never share data.** A development server refuses to start unless its database name and its files folder end in `_dev` or `_test`; a production server refuses names that do, and any address that is not `https`.
-- The server stores nothing about app users. The only personal data is the admin's own email. It writes no request log, so it keeps no IP addresses. A hosting company may keep its own logs: check when choosing one.
+- The server stores nothing about app users. The only personal data is the admin's own email. It writes no request log and saves no IP address. Only for the admin sign-in, it holds in memory which address tried, to limit wrong tries: never written down, and dropped at the first sign-in try after 15 minutes or at a restart. A hosting company may keep its own logs: check when choosing one.
 
 **Errors.** `{"detail": "text"}`. For 422, `detail` is a list of the wrong fields, each with `type`, `loc` and `msg` only: what was typed is not sent back. A 500 (for example the database is down) has no JSON. The app treats every error, time-out or unreadable answer the same: "no answer" (downloads have one more rule, section 7).
 
@@ -209,7 +212,8 @@ Decided by the founder: one admin, with an email and a password made on the serv
 - The server never keeps the password or a token itself. It keeps a salted scrypt hash of the password, and a plain SHA-256 hash of each token (a token is 32 random bytes, so it needs no salt).
 - **A token expires 8 hours after sign-in.** Using it does not extend it. `logout` ends it sooner, and `create-admin` ends all of them; a sign-in still on its way when the account is replaced gets 401. An expired or invalid token gets 401, and nothing changes.
 - The panel keeps the token in memory only, so reloading signs out. On 401 it asks to sign in again and keeps what was typed.
-- Development on the Mac is plain `http`, so others on the same network can read the password and the token. Use a password made only for development, and open the server to the local network only on a trusted Wi-Fi. Sign-in is reviewed again before the server is reachable from the internet.
+- Development on the Mac is plain `http`, so others on the same network can read the password and the token. Use a password made only for development, and open the server to the local network only on a trusted Wi-Fi. What must be in place before the server is reachable from the internet is in `docs/security.md`.
+- **The limit on wrong tries:** 5 from one address, and 50 from all addresses together, within 15 minutes. IPv6 addresses of one `/64` count as one. So a stranger's wrong tries do not lock the founder out, unless many addresses work together.
 
 ### `POST /v1/admin/login`
 
@@ -221,7 +225,7 @@ Answers 200 with `{"token": "<token>", "expires_at": "2026-12-28T20:00:00Z"}`.
 
 Capitals and outer spaces in the email don't matter. Both fields are required and not empty; any other field is a 422.
 
-Errors: 401 wrong email or password (the same text for both), 422, 429 after 5 wrong tries within 15 minutes (every try is then refused until 15 minutes have passed since the first of them; `create-admin` also ends the wait), 503 no account yet.
+Errors: 401 wrong email or password (the same text for both), 422, 429 after 5 wrong tries from this address, or 50 from all addresses, within 15 minutes (every try, also with the right password, is then refused until the oldest of the counted tries is 15 minutes old; `create-admin` also ends the wait), 503 no account yet.
 
 ### `POST /v1/admin/logout`
 

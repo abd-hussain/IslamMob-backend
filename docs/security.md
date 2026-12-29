@@ -1,0 +1,42 @@
+# Security review before the server goes on the internet
+
+29 December 2026. Sign-in, tokens, uploads, files, CORS, headers, errors and packages. The server still runs only on the founder's Mac, in development.
+
+## Corrected (tests: `tests/test_security.py`, `tests/test_setup.py`)
+
+| Was | Now |
+|---|---|
+| **High.** A stranger's 5 wrong passwords blocked the founder's sign-in, again every 15 minutes | 5 per address, 50 for all together. The address is held in memory only. Only two passwords are checked at once, so the higher total cannot use up the memory |
+| **Medium.** `/docs` and the list of routes would be open in production, and `/docs` loads another company's script | Development only |
+| **Low.** An added last `/` redirected to whatever host name the caller sent, as `http` behind a proxy | 404, no redirect |
+| **Low.** No security headers; the server said which program it runs | `nosniff` always, `Strict-Transport-Security` in production, no `Server` header |
+| **Low.** Only `.env` was kept out of git | Every `.env.*` too, except the example |
+| Nothing looked for known problems in the packages | `./scripts.sh check` (and so GitHub) runs pip-audit. It found none on 29 December |
+
+Looked at and left as it is: tokens (random, only their hash is saved, 8 hours, logout), password storage (scrypt), upload checks (sign-in, type and size before the body is read; size also while it arrives), file names (only a SHA-256 and a known ending; no path can leave the folder), CORS (only listed addresses, never `*`), SQL (values are never pasted into a query), errors (no typed value sent back, a 500 says nothing).
+
+## Left: before the server goes on the internet
+
+**High: without these it must not go online.** They belong to choosing and preparing the host.
+
+1. **HTTPS.** The server itself speaks plain `http`. The host or a proxy must add HTTPS.
+2. **A production start command.** `./scripts.sh start` is for development: it restarts itself when code changes. Production starts uvicorn without `--reload`, with `--no-server-header`, at the root of its own address (not under a sub-path).
+3. **The proxy must pass on the visitor's address.** uvicorn believes `X-Forwarded-For` only from `127.0.0.1`. For a proxy elsewhere, set `FORWARDED_ALLOW_IPS` to its address, as a real environment variable (`.env` does not work for it). Without this, every visitor looks the same and a stranger can block sign-in again. Never set `*` unless the proxy replaces the header.
+
+**Medium**
+
+4. **One password is the only lock** on the admin routes, which can force an update and publish Quran files. A second step is the founder's decision. Until then: a long random password, made only for production.
+5. **Sign-in can still be blocked** by somebody with 10 or more addresses (50 tries). People already signed in stay. `create-admin` on the server ends the wait.
+6. **No limit on how often the other routes are called**, or on slow senders. A flood can stop the server, and the apps then use what they saved (`docs/api.md`, section 7). The proxy needs limits and time-outs.
+7. **Database:** its own account without administrator rights, and `sslmode=require` if it is on another computer.
+
+**Low**
+
+8. An upload is checked only by how it begins. Only the admin can upload, and the reviewer checks each Quran copy.
+9. A file not yet published can be downloaded by somebody who already knows its SHA-256.
+10. A server killed during an upload leaves a `.upload-…` file in the files folder. It is never served.
+11. Package versions are not fixed, so two installs can differ. Fix them for production.
+
+**Outside this server:** version 2.1.0 keeps reading Firebase, whose security rules nobody has seen (`docs/api.md`, section 9).
+
+**Not covered:** the host (not chosen), a test from the internet, a load test, and the admin panel's own code.
