@@ -1,0 +1,7 @@
+# Only what is named here can get into the image. Everything else, .env and keys first of all, stays out.
+*
+!requirements.txt
+!app
+!migrations
+**/__pycache__
+**/.env*

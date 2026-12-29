@@ -7,6 +7,7 @@ The contract between the server, the phone app and the admin panel. It also says
 | Route | Who calls it | State |
 |---|---|---|
 | `GET /health` | App, panel | Built |
+| `GET /health/ready` | The server's host | Built |
 | `GET /v1/app-settings/{platform}` | App | Built |
 | `GET /v1/mushafs` | App | Built |
 | `GET /v1/files/{name}` | App, panel | Built |
@@ -99,7 +100,7 @@ Read from `IslamMob-mobile` and checked against its code again on 28 December 20
 | 416 | The asked byte range does not exist |
 | 422 | A field is missing or wrong |
 | 429 | Too many wrong sign-in tries |
-| 503 | No admin account has been made on the server |
+| 503 | No admin account has been made on the server. On `/health/ready`: the server is not ready |
 
 ## 4. Public routes
 
@@ -107,12 +108,26 @@ No sign-in. None of them takes a request body.
 
 ### `GET /health`
 
-Built. Is the server up, and which environment is it? Errors: none of its own.
+Built. Is the server up, and which environment is it? It does not look at the database. Errors: none of its own.
 
 **From a browser** (the admin panel): only a page at an address listed in `ISLAMMOB_ADMIN_ORIGINS` can read the answer (CORS). Development: `http://localhost:8100`, exactly as written, so open the panel under `localhost`, not `127.0.0.1`.
 
 ```json
 {"status": "ok", "environment": "development"}
+```
+
+### `GET /health/ready`
+
+Built. Can the server do its work: the database answers, its tables are up to date and the files folder can be written to? For the host's health check. **The apps don't call it.**
+
+```json
+{"status": "ok", "environment": "development"}
+```
+
+Errors: 503 not ready. The answer does not say why; the server's own log does.
+
+```json
+{"detail": "Not ready"}
 ```
 
 ### `GET /v1/app-settings/{platform}`

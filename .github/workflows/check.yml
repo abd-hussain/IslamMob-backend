@@ -37,3 +37,37 @@ jobs:
         run: ./scripts.sh check
       - name: Test on PostgreSQL
         run: ./scripts.sh test
+
+  # Builds the container image and starts it once. It is published nowhere.
+  image:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          # A database that lives only during this job, so it has no password. Named as a production one is.
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: islammob
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: |
+          echo "a .env file must never get into the image" > .env
+          docker build -t islammob-backend:check .
+          rm .env
+      - name: Start it with production settings and ask it
+        run: |
+          docker run -d --name server --network host -v files:/data \
+            -e ISLAMMOB_DATABASE_URL=postgresql://postgres@localhost:5432/islammob \
+            -e ISLAMMOB_PUBLIC_URL=https://api.example.org \
+            islammob-backend:check
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors \
+            http://localhost:8000/health/ready
+          docker exec server python -m app.serve --check
+          docker exec server sh -c 'test "$(id -u)" = 10001 && test ! -e .env && test ! -e tests'
+      - name: What the server said
+        if: always()
+        run: docker logs server
