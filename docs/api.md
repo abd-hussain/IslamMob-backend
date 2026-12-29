@@ -1,6 +1,6 @@
 # IslamMob API
 
-The contract between the server, the phone app and the admin panel. It also says how we move from Firebase.
+The contract between the server, the phone app, the admin panel and the website. It also says how we move from Firebase.
 
 **Built** routes answer today, on a development server only. **Planned** routes do not exist yet (a call answers 404): build against this text, and tell the Backend Developer if something does not fit.
 
@@ -11,6 +11,7 @@ The contract between the server, the phone app and the admin panel. It also says
 | `GET /v1/app-settings/{platform}` | App | Built |
 | `GET /v1/mushafs` | App | Built |
 | `GET /v1/files/{name}` | App, panel | Built |
+| `GET /v1/hijri` | App, website, panel | Built |
 | `POST /v1/referrals/code` | App | Built |
 | `GET /v1/referrals/{code}` | App | Built |
 | `POST /v1/referrals/installs` | App | Built |
@@ -27,6 +28,10 @@ The contract between the server, the phone app and the admin panel. It also says
 | `POST /v1/admin/mushafs/{id}/withdraw` | Panel | Built |
 | `DELETE /v1/admin/mushafs/{id}` | Panel | Built |
 | `POST /v1/admin/files` | Panel | Built |
+| `PUT /v1/admin/hijri/{country}/{authority}` | Panel | Built |
+| `DELETE /v1/admin/hijri/{country}/{authority}` | Panel | Built |
+| `PUT /v1/admin/hijri/{country}/{authority}/months/{month}` | Panel | Built |
+| `DELETE /v1/admin/hijri/{country}/{authority}/months/{month}` | Panel | Built |
 
 The commands `./scripts.sh start`, `create-admin`, `import` and `compare` are built (the last two: section 8).
 
@@ -78,12 +83,12 @@ Read from `IslamMob-mobile` and checked against its code again on 28 December 20
 
 ## 3. Rules for every route
 
-- Base address: a build setting of the app and the admin panel, never written in the code. One for development, one for production.
+- Base address: a build setting of the app, the admin panel and the website, never written in the code. One for development, one for production.
 - JSON in UTF-8. Times are UTC.
 - **Production uses `https` only.** The production server refuses to start unless `ISLAMMOB_PUBLIC_URL` begins with `https://`, and release builds of the app and the panel refuse any other server address. Plain `http` is for development.
 - Inside `/v1` we only **add** fields and routes. Apps ignore fields they don't know. A change that would break a published app goes to `/v2`, and `/v1` stays.
 - Public routes need no sign-in and take no device id, user id, location or contacts. The one identifier any of them takes is the `install_key` of the two `POST /v1/referrals/…` routes: a random number the app makes up for invitations (section 4, "Invitations").
-- **Update, Mushaf list, invitation and admin answers are never cached:** every answer under `/v1/app-settings`, `/v1/mushafs`, `/v1/referrals` and `/v1/admin` carries `Cache-Control: no-store`, errors too (not a 500, which has nothing to keep).
+- **Update, Mushaf list, Hijri, invitation and admin answers are never cached:** every answer under `/v1/app-settings`, `/v1/mushafs`, `/v1/hijri`, `/v1/referrals` and `/v1/admin` carries `Cache-Control: no-store`, errors too (not a 500, which has nothing to keep).
 - A request body over **64 KB** is refused with 413. Only the file upload takes more (`POST /v1/admin/files`).
 - Call every route exactly as written. One with an added last `/` is 404: the server never redirects.
 - Every answer carries `X-Content-Type-Options: nosniff`, and in production `Strict-Transport-Security` (a 500 has neither).
@@ -299,6 +304,53 @@ Errors: 404 no such code, 409 this is the install's own code, 422, 429 more than
 - How the code gets from the invitation page to a new install is not part of the server, and is not decided yet.
 
 **What the counts are worth.** They are a guide, not proof. Somebody with a script can make up `install_key`s and add installs, within the limit above. **Never give money, a subscription or any reward for them** without first adding the stores' own check that a request comes from the real app.
+
+### `GET /v1/hijri`
+
+The announced start of the Hijri months: for each country, its authorities, and for each authority the months the founder has entered. No sign-in. **It takes no country**, so the server never learns where anybody is: the reader picks its country from the answer.
+
+```text
+GET /v1/hijri
+```
+
+The names and dates below are made up, to show the shape. They are not announcements.
+
+```json
+{
+  "countries": [
+    {
+      "country": "IQ",
+      "authorities": [
+        {
+          "id": "example_a",
+          "name_ar": "جهة للمثال",
+          "name_en": "Example authority",
+          "months": [
+            {"month": "1448-08", "starts_on": "2027-01-09"},
+            {"month": "1448-09", "starts_on": "2027-02-08"}
+          ]
+        },
+        {"id": "example_b", "name_ar": "جهة أخرى للمثال", "name_en": "Another example authority", "months": []}
+      ]
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `country` | Two capital letters (ISO 3166-1), such as `JO` |
+| `id` | The authority, unique in its country. It never changes, so the app can save the person's choice by it |
+| `name_ar`, `name_en` | The authority's name, to show in the choice |
+| `month` | The Hijri year and month, such as `1448-09` |
+| `starts_on` | The Gregorian day that is the 1st of that month, `YYYY-MM-DD` |
+
+- **Nothing entered is said by absence**, never filled in by the server: a country with no authority is not in `countries`, and an authority with nothing entered has `months: []`. With nothing at all: `{"countries": []}`. The reader then shows the calculated Umm al-Qura date, with its label (section 7, "The Hijri date").
+- Countries are ordered by `country`, authorities by `id`, months from the oldest to the newest. **The order says nothing about which authority to show first.**
+- A correction or a removal by the founder shows here at once. The answer carries `Cache-Control: no-store`.
+- **From a browser:** any page may read it (`Access-Control-Allow-Origin: *`; for an address in `ISLAMMOB_ADMIN_ORIGINS`, that address). It is public, and no cookie or sign-in is involved. Send a plain `GET` without extra headers.
+
+Errors: none of its own.
 
 ## 5. Admin routes
 
@@ -688,6 +740,72 @@ No body. How many installs each invite link brought.
 
 Errors: 401.
 
+### Hijri months
+
+The founder enters each month once an authority has announced it. **The server has no list of countries or authorities of its own, and never enters or works out a date.** The panel reads what is saved with `GET /v1/hijri`.
+
+In the address: `country` is two capital letters; `authority` is 2 to 40 of `a-z 0-9 _ -`, starting with a letter or digit; `month` is the Hijri year and month, such as `1448-09`. Any other form is a 422.
+
+### `PUT /v1/admin/hijri/{country}/{authority}`
+
+Adds an authority to a country (201), or changes its names (200). Its months stay. Its `id` cannot be changed, because phones save the person's choice by it.
+
+```json
+{"name_ar": "جهة للمثال", "name_en": "Example authority"}
+```
+
+Both names are required: 1 to 100 characters, not only spaces. Any other field is a 422. The answer:
+
+```json
+{"country": "IQ", "id": "example_a", "name_ar": "جهة للمثال", "name_en": "Example authority"}
+```
+
+Errors: 401, 422.
+
+### `DELETE /v1/admin/hijri/{country}/{authority}`
+
+No body. Removes an authority that has no months: one made by mistake.
+
+```text
+DELETE /v1/admin/hijri/IQ/example_b   ->   204
+```
+
+Errors: 401, 404, 409 it still has months, 422.
+
+### `PUT /v1/admin/hijri/{country}/{authority}/months/{month}`
+
+Saves the Gregorian day on which this month starts (201), or corrects it (200).
+
+```json
+{"starts_on": "2027-02-08"}
+```
+
+`starts_on` is required, and any other field is a 422. Three checks catch typing mistakes. They refuse; they never choose a date:
+
+| Check | Refused with |
+|---|---|
+| It is a real day, written `YYYY-MM-DD`, at most 2 days after today (UTC): a month is announced on the evening before it starts, or two | 422 |
+| It is at most 3 days from where the arithmetic calendar puts that month, so a wrong year or month is not saved | 422 |
+| Where the month before or after is saved, the two starts are 29 or 30 days apart | 409 |
+
+If two neighbouring months are both wrong, remove one and enter both again. The panel shows the month's name and the whole date, and asks "Has this authority announced it?" before sending. The answer:
+
+```json
+{"country": "IQ", "authority": "example_a", "month": "1448-09", "starts_on": "2027-02-08"}
+```
+
+Errors: 401, 404 no such authority, 409, 422.
+
+### `DELETE /v1/admin/hijri/{country}/{authority}/months/{month}`
+
+No body. Removes a month that was entered by mistake. Readers then show the calculated date for it.
+
+```text
+DELETE /v1/admin/hijri/IQ/example_a/months/1448-09   ->   204
+```
+
+Errors: 401, 404 nothing saved for this month, 422.
+
 ## 6. Data on the server
 
 | Table | Columns |
@@ -695,6 +813,8 @@ Errors: 401.
 | `app_settings` | `platform` (key), `latest_version`, `min_supported_version`, `updated_at` |
 | `mushafs` | `id` (key), `name`, `description`, `language`, `preview_file`, `pdf_file`, `sorah_to_page_numbers`, `juz_to_page_numbers`, `hidden`, `position`, `revision`, `review_result`, `review_date`, `review_note`, `published_at`, `withdrawn_at`, `replaced_by`, `replacement_coming`, `updated_at`, `riwayah` |
 | `files` | `name` (key), `content_type`, `size_bytes`, `created_at` |
+| `hijri_authorities` | `country` and `id` (key together), `name_ar`, `name_en` |
+| `hijri_months` | `country`, `authority` and `month` (key together), `starts_on` |
 | `admin` | `email`, `password_hash` |
 | `admin_tokens` | `token_hash`, `expires_at` |
 | `login_failures` | `id`, `tried_at` (wrong sign-in tries: only when, nothing about who) |
@@ -711,7 +831,7 @@ Decided by the founder: install PostgreSQL on the Mac now and keep the data in i
 
 ## 7. When the server is down, and what the phone checks
 
-The app never waits for the server to start or to show prayer times. Time-out for the two JSON routes: 5 seconds.
+The app never waits for the server to start or to show prayer times or the date. Time-out for the update check, the Mushaf list and the Hijri months: 5 seconds.
 
 Decided by the founder: **only our server.** Newer app versions **never read Firebase** for the update check, the Mushaf list or the files, also not as a fallback. When the server is down, new downloads wait. Version 2.1.0 still reads Firebase (section 8).
 
@@ -722,6 +842,7 @@ Decided by the founder: **only our server.** Newer app versions **never read Fir
 | A downloaded Mushaf | Works with no server and no internet, after the checks below |
 | A new download | Waits for internet and our server: a message and "Try again" |
 | A withdrawal | Learned only from the server. Until then the phone goes on showing the copy |
+| Hijri date | 1. The server's announced months. 2. The last good answer it saved. 3. The calculated Umm al-Qura date inside the app, with its label |
 | The invite link | 1. A fresh answer of `POST /v1/referrals/code`, asked each time the share screen opens (time-out 5 seconds, sharing doesn't wait longer). 2. The saved `code` and `link`. 3. The store links alone, as 2.1.0 shares today. Asking again also replaces a code the server lost, such as after an older backup is restored |
 | Counting an install | Waits: the app tries again at a later start (section 4). The user sees nothing |
 | Everything else | Inside the app already |
@@ -729,6 +850,18 @@ Decided by the founder: **only our server.** Newer app versions **never read Fir
 - **Offline, the Mushaf screens show the saved list:** a downloaded Mushaf can be chosen, and a download says that it needs internet. With no saved list: a message and "Try again".
 - **First start always has Skip:** while loading, offline, after an error and with an empty list.
 - Every build has a server address (section 3).
+
+### The Hijri date
+
+For the app and the website. The **selected country** sets the date (the founder's decision), also when another country's calculation method is chosen. Everything is worked out on the phone or in the browser; nothing about the person is sent.
+
+1. Read `GET /v1/hijri`: the app at every start and return, in the background. Save the last good answer. A good answer **replaces** the saved one whole, also when it is empty, so a correction or a removal takes effect. A failed or unreadable answer keeps the saved one.
+2. Take the selected country, then its authority. With one authority, that one. With more than one, the person chooses, and the choice is saved by `id`. **What to show before they choose is not decided yet: don't just take the first.**
+3. For a day, take the authority's newest month whose `starts_on` is that day or earlier. Count `n` = day − `starts_on` + 1.
+4. **It is day `n` of that announced month** when `n` is 29 or less, or when `n` is 30 and the month right after it is also in the list (it then starts later).
+5. **Otherwise the date is calculated:** no such month, `n` above 30, or `n` = 30 with the next month not entered yet (that day may already be the 1st). Show the app's Umm al-Qura date.
+
+An announced date is labelled «حسب إعلان بلدك», a calculated one «تقويم أم القرى» (the founder's decision). The two never mix: a month name, day and year shown together come from the same one. A calculated day may repeat or skip a number next to an announced one; its label says why. The founder's other decisions about calculated dates (the note on رمضان, شوال and ذو الحجة, and reminders) apply to every date that comes from step 5.
 
 ### The phone's `id` rule
 

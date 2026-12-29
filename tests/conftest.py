@@ -31,9 +31,18 @@ from app.settings import settings  # noqa: E402
 
 EMAIL = "admin@example.org"
 PASSWORD = "only-for-the-tests"  # not a real password
-TABLES = (
-    "schema_migrations", "app_settings", "admin", "admin_tokens", "login_failures", "mushafs", "files",
-    "referral_codes", "referred_installs",
+TABLES = (  # a table comes after the tables that point to it
+    "schema_migrations",
+    "app_settings",
+    "admin",
+    "admin_tokens",
+    "login_failures",
+    "mushafs",
+    "files",
+    "hijri_months",
+    "hijri_authorities",
+    "referral_codes",
+    "referred_installs",
 )
 
 

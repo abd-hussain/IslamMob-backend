@@ -34,6 +34,8 @@ Run `import` before adding any copy by hand. It says what it could not take, and
 
 Uploaded files are kept outside the project, in `~/IslamMob-data/files_dev` (`ISLAMMOB_FILES_DIR`). `./scripts.sh backup` saves them together with the database.
 
+**Entering a Hijri month**, signed in the same way: add the authority once with `PUT /v1/admin/hijri/{country}/{authority}` (such as `JO` and `awqaf`, with its Arabic and English name). Then, each time it announces a month, `PUT .../months/{month}` with the Gregorian day the month starts, such as `1448-09` and `{"starts_on": "2027-02-08"}` (an example, not an announcement). Enter only what was announced. Everybody reads `GET /v1/hijri`. The rules are in `docs/api.md`, section 5.
+
 **How many installs each invite link brought:** signed in the same way, run `GET /v1/admin/referrals`. The invitation routes are in `docs/api.md`, section 4.
 
 ## Backup and restore
@@ -53,7 +55,7 @@ A backup on the same Mac does not help if the Mac is lost. To write it to anothe
 - A backup of development is never restored into production, nor the other way round.
 - If the server already holds data, you must type `replace <database name>`. The database then holds exactly what the backup held. This happens all at once or not at all. Files are only added or repaired, never deleted.
 - A backup made before a Quran copy was withdrawn is refused, so that the copy is not shown again. See below.
-- Before you confirm, the command names the Quran copies that would be shown again (such as one hidden since), those published since that would vanish from the server, those whose later "failed" review would be undone, and those whose riwayah would go back to an earlier one.
+- Before you confirm, the command names the Quran copies that would be shown again (such as one hidden since), those published since that would vanish from the server, those whose later "failed" review would be undone, and those whose riwayah would go back to an earlier one. It also names the announced Hijri months that would change.
 - Everyone signs in to the panel again, with the password of the day of the backup. `./scripts.sh create-admin` sets a new one.
 - Afterwards, look at the app settings and the Quran list in the panel: they are those of that day.
 

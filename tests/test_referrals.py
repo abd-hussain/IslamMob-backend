@@ -13,6 +13,7 @@ from app import backup, referrals
 from app.db import connect
 from app.main import app
 from app.settings import Settings, settings
+from tests.conftest import TEST_DATABASE
 
 CODE = "/v1/referrals/code"
 INSTALLS = "/v1/referrals/installs"
@@ -186,6 +187,32 @@ def test_one_address_cannot_make_codes_without_end(client: TestClient, quiet_hou
     quiet_hour[0] += 3600
     assert get_code(client, key()).status_code == 201
     assert list(referrals._added.values()) == [1]  # the last hour's addresses are forgotten
+
+
+@pytest.mark.skipif(not TEST_DATABASE, reason="needs PostgreSQL: the check on GitHub runs it")
+def test_a_refused_request_keeps_the_database_connection(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """404, 409 and 429 are ordinary answers. A connection thrown away for each would use up the network ports."""
+    owner = key()
+    code = get_code(client, owner).json()["code"]
+    monkeypatch.setattr(referrals, "MAX_NEW_CODES", 1)  # the owner's code above was the one
+    monkeypatch.setattr(referrals, "MAX_NEW_INSTALLS", 0)
+
+    def backend() -> int:
+        with connect() as db:
+            return db.one("SELECT pg_backend_pid() AS pid")["pid"]
+
+    first = backend()
+    refused = [
+        (404, lambda: install(client, key(), "BBBBBBBB")),
+        (404, lambda: client.get("/v1/referrals/BBBBBBBB")),
+        (409, lambda: install(client, owner, code)),
+        (429, lambda: install(client, key(), code)),
+        (429, lambda: get_code(client, key())),
+    ]
+    for status, ask in refused:
+        assert ask().status_code == status
+        assert backend() == first, status
+    assert len(saved("referral_codes")) == 1 and saved("referred_installs") == []
 
 
 def test_one_address_cannot_count_installs_without_end(client: TestClient, quiet_hour: list[float]) -> None:

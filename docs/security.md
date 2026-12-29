@@ -13,7 +13,7 @@
 | **Low.** Only `.env` was kept out of git | Every `.env.*` too, except the example |
 | Nothing looked for known problems in the packages | `./scripts.sh check` (and so GitHub) runs pip-audit. It found none on 29 December |
 
-Looked at and left as it is: tokens (random, only their hash is saved, 8 hours, logout), password storage (scrypt), upload checks (sign-in, type and size before the body is read; size also while it arrives), file names (only a SHA-256 and a known ending; no path can leave the folder), CORS (only listed addresses, never `*`), SQL (values are never pasted into a query), errors (no typed value sent back, a 500 says nothing).
+Looked at and left as it is: tokens (random, only their hash is saved, 8 hours, logout), password storage (scrypt), upload checks (sign-in, type and size before the body is read; size also while it arrives), file names (only a SHA-256 and a known ending; no path can leave the folder), CORS (only listed addresses; the one exception, added later, is the public `GET /v1/hijri`, which any page may read without cookies or sign-in), SQL (values are never pasted into a query), errors (no typed value sent back, a 500 says nothing).
 
 ## Invitations (added after that review, `tests/test_referrals.py`)
 

@@ -84,8 +84,8 @@ def _new_code() -> str:
     return "".join(secrets.choice(ALPHABET) for _ in range(CODE_LENGTH))
 
 
-def _allow(kind: str, request: Request, most: int) -> None:
-    """Counts one more new row for this address, or refuses it."""
+def _allow(kind: str, request: Request, most: int) -> bool:
+    """Counts one more new row for this address. False: it has had its share for this hour."""
     global _hour
     key = (kind, source_of(request))
     with _lock:
@@ -94,8 +94,13 @@ def _allow(kind: str, request: Request, most: int) -> None:
             _added.clear()
             _hour = hour
         if _added.get(key, 0) >= most:
-            raise HTTPException(429, "Too many from this address. Try again later.")
+            return False
         _added[key] = _added.get(key, 0) + 1
+        return True
+
+
+def _too_many() -> HTTPException:
+    return HTTPException(429, "Too many from this address. Try again later.")
 
 
 def _find(db: Database, typed: str) -> Any:
@@ -114,9 +119,8 @@ def own_code(body: Owner, request: Request, response: Response) -> OwnCode:
     mine = "SELECT code, installs FROM referral_codes WHERE owner_hash = :owner"
     with connect() as db:
         row = db.one(mine, owner=owner)
-        if not row:
-            _allow("code", request, MAX_NEW_CODES)
-        while not row:
+        allowed = bool(row) or _allow("code", request, MAX_NEW_CODES)
+        while allowed and not row:
             made = db.execute(
                 "INSERT INTO referral_codes (code, owner_hash, installs, created_at) "
                 "VALUES (:code, :owner, 0, :now) ON CONFLICT DO NOTHING",
@@ -128,7 +132,9 @@ def own_code(body: Owner, request: Request, response: Response) -> OwnCode:
                 response.status_code = 201
             # Nothing made: the same install asked twice at once, or (almost never) the code was taken.
             row = db.one(mine, owner=owner)
-    link = f"{settings.invite_url}?c={row['code']}" if settings.invite_url else None
+    if not row:  # outside the block, as in known_code: raised inside, it would cost the connection
+        raise _too_many()
+    link =f"{settings.invite_url}?c={row['code']}" if settings.invite_url else None
     return OwnCode(code=row["code"], link=link, installs=row["installs"])
 
 
@@ -142,28 +148,39 @@ def known_code(code: str) -> Code:
     return Code(code=found["code"])
 
 
+def _count(db: Database, body: NewInstall, request: Request) -> bool | HTTPException:
+    """Counts the install for the code. True: counted now. False: it had been counted before. A refusal is given
+    back and not raised, so that the caller raises it after the database block (see known_code)."""
+    install = _hash("install", body.install_key)
+    found = _find(db, body.code)
+    if not found:
+        return HTTPException(404, "Not found")
+    if found["owner_hash"] == _hash("owner", body.install_key):
+        return HTTPException(409, "This is your own code")
+    if db.one("SELECT 1 AS counted FROM referred_installs WHERE install_hash = :install", install=install):
+        return False
+    if not _allow("install", request, MAX_NEW_INSTALLS):
+        return _too_many()
+    # The key of the table decides: of two requests at once, only one adds the row and counts.
+    new = db.execute(
+        "INSERT INTO referred_installs (install_hash, counted_at) VALUES (:install, :now) ON CONFLICT DO NOTHING",
+        install=install,
+        now=clock.stamp(clock.utc_now()),
+    ).rowcount
+    if new:
+        db.execute("UPDATE referral_codes SET installs = installs + 1 WHERE code = :code", code=found["code"])
+    return bool(new)
+
+
 @public.post("/installs", responses={201: {"model": Counted}})
 def count_install(body: NewInstall, request: Request, response: Response) -> Counted:
-    install = _hash("install", body.install_key)
     with connect() as db:
-        found = _find(db, body.code)
-        if not found:
-            raise HTTPException(404, "Not found")
-        if found["owner_hash"] == _hash("owner", body.install_key):
-            raise HTTPException(409, "This is your own code")
-        if db.one("SELECT 1 AS counted FROM referred_installs WHERE install_hash = :install", install=install):
-            return Counted(counted=False)
-        _allow("install", request, MAX_NEW_INSTALLS)
-        # The key of the table decides: of two requests at once, only one adds the row and counts.
-        new = db.execute(
-            "INSERT INTO referred_installs (install_hash, counted_at) VALUES (:install, :now) ON CONFLICT DO NOTHING",
-            install=install,
-            now=clock.stamp(clock.utc_now()),
-        ).rowcount
-        if new:
-            db.execute("UPDATE referral_codes SET installs = installs + 1 WHERE code = :code", code=found["code"])
-            response.status_code = 201
-    return Counted(counted=bool(new))
+        counted = _count(db, body, request)
+    if isinstance(counted, HTTPException):
+        raise counted
+    if counted:
+        response.status_code = 201
+    return Counted(counted=counted)
 
 
 @admin.get("/referrals")
