@@ -18,6 +18,7 @@ os.environ.update(
     ISLAMMOB_FILES_DIR="/nonexistent/files_test",
     ISLAMMOB_MAX_UPLOAD_MB="1",
     ISLAMMOB_FIREBASE_PROJECT="",  # no test may reach a real project
+    ISLAMMOB_INVITE_URL="",
 )
 
 import pytest  # noqa: E402
@@ -40,6 +41,8 @@ TABLES = (  # a table comes after the tables that point to it
     "files",
     "hijri_months",
     "hijri_authorities",
+    "referral_codes",
+    "referred_installs",
 )
 
 

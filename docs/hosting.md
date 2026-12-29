@@ -22,6 +22,7 @@ Set them as environment variables in the host's settings, never in the repositor
 | `ISLAMMOB_DATABASE_CONNECTIONS` | The most connections the server opens at once, 10 if not set. See "DigitalOcean" |
 | `ISLAMMOB_PUBLIC_URL` | The server's own `https://` address |
 | `ISLAMMOB_ADMIN_ORIGINS` | The admin panel's `https://` address. Empty until the panel is online |
+| `ISLAMMOB_INVITE_URL` | The invitation page's `https://` address, without `?` or `#`. Empty until that page is online. Links already shared keep this address, so choose one that will stay |
 | `FORWARDED_ALLOW_IPS` | The address of the host's proxy, see below |
 | `ISLAMMOB_FIREBASE_PROJECT` | Only while importing |
 
@@ -33,7 +34,7 @@ Set them as environment variables in the host's settings, never in the repositor
 - **A disk at `/data` that stays** when the server is updated, writable by user number 10001. Without it the Quran files are lost at the next update.
 - **PostgreSQL 17**, with an account that owns only this database and is not an administrator.
 - **Health check path** `/health/ready` (database, tables, files folder). For an uptime alarm use the same.
-- **One copy of the server only:** the files are on its disk, and it counts wrong sign-ins in memory.
+- **One copy of the server only:** the files are on its disk, and it counts wrong sign-ins and new invite codes and installs in memory.
 - **No automatic deploy from a branch** until the founder asks for it: only the founder releases.
 
 ### First start

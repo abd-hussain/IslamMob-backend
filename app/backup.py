@@ -24,7 +24,10 @@ from app.settings import PRACTICE_NAMES, settings
 FORMAT = 1
 PROJECT = Path(__file__).resolve().parent.parent
 # A table comes before the tables that point to it.
-SAVED = ("app_settings", "admin", "files", "mushafs", "hijri_authorities", "hijri_months")
+SAVED = (
+    "app_settings", "admin", "files", "mushafs", "hijri_authorities", "hijri_months",
+    "referral_codes", "referred_installs",
+)
 # Sign-ins and wrong tries. A restore ends every sign-in, so a token that was signed out never works again.
 NOT_SAVED = ("admin_tokens", "login_failures")
 COLUMN = re.compile(r"[a-z_][a-z0-9_]*")  # names from a backup become part of a query

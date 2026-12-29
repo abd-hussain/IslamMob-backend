@@ -12,6 +12,10 @@ The contract between the server, the phone app, the admin panel and the website.
 | `GET /v1/mushafs` | App | Built |
 | `GET /v1/files/{name}` | App, panel | Built |
 | `GET /v1/hijri` | App, website, panel | Built |
+| `POST /v1/referrals/code` | App | Built |
+| `GET /v1/referrals/{code}` | App | Built |
+| `POST /v1/referrals/installs` | App | Built |
+| `GET /v1/admin/referrals` | Panel | Built |
 | `POST /v1/admin/login` | Panel | Built |
 | `POST /v1/admin/logout` | Panel | Built |
 | `GET /v1/admin/app-settings` | Panel | Built |
@@ -83,14 +87,14 @@ Read from `IslamMob-mobile` and checked against its code again on 28 December 20
 - JSON in UTF-8. Times are UTC.
 - **Production uses `https` only.** The production server refuses to start unless `ISLAMMOB_PUBLIC_URL` begins with `https://`, and release builds of the app and the panel refuse any other server address. Plain `http` is for development.
 - Inside `/v1` we only **add** fields and routes. Apps ignore fields they don't know. A change that would break a published app goes to `/v2`, and `/v1` stays.
-- Public routes need no sign-in and take no device id, user id, location or contacts.
-- **Update, Mushaf list, Hijri and admin answers are never cached:** every answer under `/v1/app-settings`, `/v1/mushafs`, `/v1/hijri` and `/v1/admin` carries `Cache-Control: no-store`, errors too (not a 500, which has nothing to keep).
+- Public routes need no sign-in and take no device id, user id, location or contacts. The one identifier any of them takes is the `install_key` of the two `POST /v1/referrals/…` routes: a random number the app makes up for invitations (section 4, "Invitations").
+- **Update, Mushaf list, Hijri, invitation and admin answers are never cached:** every answer under `/v1/app-settings`, `/v1/mushafs`, `/v1/hijri`, `/v1/referrals` and `/v1/admin` carries `Cache-Control: no-store`, errors too (not a 500, which has nothing to keep).
 - A request body over **64 KB** is refused with 413. Only the file upload takes more (`POST /v1/admin/files`).
 - Call every route exactly as written. One with an added last `/` is 404: the server never redirects.
 - Every answer carries `X-Content-Type-Options: nosniff`, and in production `Strict-Transport-Security` (a 500 has neither).
 - `/docs`, `/redoc` and `/openapi.json` exist only in development.
 - **Keep development and production data separate.** Use names ending in `_dev` or `_test` for development databases and files folders. The server checks PostgreSQL database names and all files folder names. SQLite is for development only and its filename is unchecked. Production requires PostgreSQL, names without either suffix and HTTPS for the server and panel.
-- The server stores nothing about app users. The only personal data is the admin's own email. It writes no request log and saves no IP address. Only for the admin sign-in, it holds in memory which address tried, to limit wrong tries: never written down, and dropped at the first sign-in try after 15 minutes or at a restart. A hosting company may keep its own logs: check when choosing one.
+- The server stores no name, phone number, email, contact, device id or location of app users. For invitations it keeps only codes, counts, times and hashes of random numbers the app made up (section 6). The only other personal data is the admin's own email. It writes no request log and saves no IP address. It holds addresses in memory only, never written down, for two limits: which address tried the admin sign-in (dropped at the first sign-in try after 15 minutes), and which made new invite codes or had installs counted (dropped at the first such request in a later hour). A restart drops both. A hosting company may keep its own logs: check when choosing one.
 
 **Errors.** `{"detail": "text"}`. For 422, `detail` is a list of the wrong fields, each with `type`, `loc` and `msg` only: what was typed is not sent back. A 500 (for example the database is down) has no JSON. The app treats every error, time-out or unreadable answer the same: "no answer" (downloads have one more rule, section 7).
 
@@ -104,12 +108,12 @@ Read from `IslamMob-mobile` and checked against its code again on 28 December 20
 | 415 | File type not allowed, or the content does not match it |
 | 416 | The asked byte range does not exist |
 | 422 | A field is missing or wrong |
-| 429 | Too many wrong sign-in tries |
+| 429 | Too many wrong sign-in tries, or too many new invite codes or counted installs from one address |
 | 503 | No admin account has been made on the server. On `/health/ready`: the server is not ready |
 
 ## 4. Public routes
 
-No sign-in. None of them takes a request body.
+No sign-in. Only the two `POST /v1/referrals/…` routes take a request body.
 
 ### `GET /health`
 
@@ -232,6 +236,74 @@ Errors: 404 unknown or withdrawn file, 416 the asked part begins after the end o
 ```json
 {"detail": "Not found"}
 ```
+
+### Invitations
+
+Each app install can have one **invite code**, and the server counts the new installs each code brought. There are no accounts, and **no contacts, names or phone numbers**: the user sends the link from their own phone, with the phone's own share sheet.
+
+**`install_key`** is how the server knows one install from another without knowing anything about it:
+
+- The app makes it: 32 random bytes from a secure generator (`Random.secure()`), written as 64 characters `0-9 a-f`. Never a device id, advertising id, phone number or anything made from one.
+- One per install, made only when first needed. The app saves it and sends it to these two routes only, never to analytics, logs or a share. It keeps it through "Factory Reset", and in a place that outlives a reinstall where the phone offers one. A reinstall that loses it counts as a new install.
+- The server keeps only hashes of it. The hash beside a code and the hash of a counted install differ, and a counted install is saved without its code, so the tables do not say who invited whom.
+
+### `POST /v1/referrals/code`
+
+The code of this install: made at the first call, the same ever after.
+
+```json
+{"install_key": "<64 hex characters>"}
+```
+
+Answers 201 for a new code, 200 for the one it already has:
+
+```json
+{"code": "K7M2QX9F", "link": "https://example.org/invite/?c=K7M2QX9F", "installs": 0}
+```
+
+- `code` is 8 characters from `23456789BCDFGHJKMNPQRSTVWXYZ`: no vowels, and no `0`, `1` or `L`, which are easily mistaken.
+- `link` is what the user shares: the invitation page's address (`ISLAMMOB_INVITE_URL`) with `?c=` and the code. **`null` while no address is set** (there is no such page yet): then share the store links and the code.
+- `installs` is how many new installs have been counted for this code.
+
+Errors: 422, 429 more than 30 new codes from one address within a clock hour (asking again for a code already made is never refused).
+
+### `GET /v1/referrals/{code}`
+
+Is this a real code? For a code a new user typed, or that the app received. Capitals and outer spaces don't matter.
+
+```json
+{"code": "K7M2QX9F"}
+```
+
+Nothing about the owner is answered: the server knows no name, and never gives out anything of the `install_key`.
+
+Errors: 404 no such code.
+
+### `POST /v1/referrals/installs`
+
+Counts a **new install** for a code. Each `install_key` is counted once in its life, for one code.
+
+```json
+{"install_key": "<64 hex characters>", "code": "K7M2QX9F"}
+```
+
+201 when it was counted now:
+
+```json
+{"counted": true}
+```
+
+200 with `{"counted": false}` when this install had been counted before (for this code or another). Both mean "done": don't send it again. `code` is accepted as in the route above.
+
+Errors: 404 no such code, 409 this is the install's own code, 422, 429 more than 30 counted installs from one address within a clock hour (nothing was counted: try again later).
+
+**What the app does:**
+
+- Sends it **only for a new install**: a first start with no earlier settings on the phone. **Never after an update from 2.1.0**, and not for somebody who already had the app and tapped a link.
+- Nothing waits for it. On no answer, 429 or 5xx it keeps the code and tries again at a later start, for up to 30 days. On 200, 201, 404, 409 or 422 it forgets the code.
+- How the code gets from the invitation page to a new install is not part of the server, and is not decided yet.
+
+**What the counts are worth.** They are a guide, not proof. Somebody with a script can make up `install_key`s and add installs, within the limit above. **Never give money, a subscription or any reward for them** without first adding the stores' own check that a request comes from the real app.
 
 ### `GET /v1/hijri`
 
@@ -651,6 +723,23 @@ The body is the file itself (not a form), with `Content-Type` `application/pdf`,
 
 201 for a new file, 200 if the same file is already there (sending it again also repairs a lost or damaged one). Errors: 400 cut off, 401, 413, 415.
 
+### `GET /v1/admin/referrals`
+
+No body. How many installs each invite link brought.
+
+```json
+{
+  "total_codes": 120,
+  "total_installs": 14,
+  "links": [{"code": "K7M2QX9F", "installs": 3, "created_at": "2026-12-28T12:00:00Z"}]
+}
+```
+
+- `total_codes` counts every code made, `total_installs` every install counted.
+- `links` holds only codes with at least one install, the most installs first (equal numbers by `code`), **at most 1000**. The totals cover all.
+
+Errors: 401.
+
 ### Hijri months
 
 The founder enters each month once an authority has announced it. **The server has no list of countries or authorities of its own, and never enters or works out a date.** The panel reads what is saved with `GET /v1/hijri`.
@@ -729,6 +818,8 @@ Errors: 401, 404 nothing saved for this month, 422.
 | `admin` | `email`, `password_hash` |
 | `admin_tokens` | `token_hash`, `expires_at` |
 | `login_failures` | `id`, `tried_at` (wrong sign-in tries: only when, nothing about who) |
+| `referral_codes` | `code` (key), `owner_hash` (SHA-256 made from the owner's random key), `installs`, `created_at` |
+| `referred_installs` | `install_hash` (SHA-256 made from a counted install's random key), `counted_at`. No code: who invited it is not kept |
 
 The tables are made by the files in `migrations/`, which `start` and `create-admin` run.
 
@@ -740,7 +831,7 @@ Decided by the founder: install PostgreSQL on the Mac now and keep the data in i
 
 ## 7. When the server is down, and what the phone checks
 
-The app never waits for the server to start or to show prayer times or the date. Time-out for the three JSON routes: 5 seconds.
+The app never waits for the server to start or to show prayer times or the date. Time-out for the update check, the Mushaf list and the Hijri months: 5 seconds.
 
 Decided by the founder: **only our server.** Newer app versions **never read Firebase** for the update check, the Mushaf list or the files, also not as a fallback. When the server is down, new downloads wait. Version 2.1.0 still reads Firebase (section 8).
 
@@ -752,6 +843,8 @@ Decided by the founder: **only our server.** Newer app versions **never read Fir
 | A new download | Waits for internet and our server: a message and "Try again" |
 | A withdrawal | Learned only from the server. Until then the phone goes on showing the copy |
 | Hijri date | 1. The server's announced months. 2. The last good answer it saved. 3. The calculated Umm al-Qura date inside the app, with its label |
+| The invite link | 1. A fresh answer of `POST /v1/referrals/code`, asked each time the share screen opens (time-out 5 seconds, sharing doesn't wait longer). 2. The saved `code` and `link`. 3. The store links alone, as 2.1.0 shares today. Asking again also replaces a code the server lost, such as after an older backup is restored |
+| Counting an install | Waits: the app tries again at a later start (section 4). The user sees nothing |
 | Everything else | Inside the app already |
 
 - **Offline, the Mushaf screens show the saved list:** a downloaded Mushaf can be chosen, and a download says that it needs internet. With no saved list: a message and "Try again".
