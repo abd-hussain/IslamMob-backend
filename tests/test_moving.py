@@ -210,7 +210,9 @@ def test_the_first_import_takes_over_what_2_1_0_shows(
     assert {"mushaf_a: imported, published", "mushaf_c: imported, hidden"} <= set(output)
     assert output[-1] == "Import finished. Copies added: 3."
 
-    assert client.get("/v1/app-settings/android").json()["min_supported_version"] == "2.0.0"
+    android = client.get("/v1/app-settings/android").json()
+    assert android["min_supported_version"] == "2.0.0"
+    assert android["corrects_prayer_times"] is False
     public = client.get("/v1/mushafs").json()
     assert [mushaf["id"] for mushaf in public["mushafs"]] == ["mushaf_a", "mushaf_b"]
     assert public["withdrawn"] == []

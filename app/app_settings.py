@@ -3,7 +3,7 @@
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from app import clock
 from app.auth import require_admin
@@ -20,6 +20,7 @@ admin = APIRouter(prefix="/v1/admin", tags=["admin: app settings"], dependencies
 class Versions(BaseModel):
     latest_version: str
     min_supported_version: str
+    corrects_prayer_times: bool
 
 
 class PublicSettings(Versions):
@@ -44,6 +45,7 @@ class NewSettings(BaseModel):
 
     latest_version: Version
     min_supported_version: Version
+    corrects_prayer_times: StrictBool = False
     confirm_min_supported_version: Version | None = None
 
     @model_validator(mode="after")
@@ -57,7 +59,8 @@ class NewSettings(BaseModel):
 def app_settings(platform: Platform) -> PublicSettings:
     with connect() as db:
         row = db.one(
-            "SELECT platform, latest_version, min_supported_version FROM app_settings WHERE platform = :platform",
+            "SELECT platform, latest_version, min_supported_version, corrects_prayer_times "
+            "FROM app_settings WHERE platform = :platform",
             platform=platform,
         )
     if not row:
@@ -69,7 +72,7 @@ def app_settings(platform: Platform) -> PublicSettings:
 def all_app_settings() -> AllSettings:
     with connect() as db:
         rows = db.execute(
-            "SELECT platform, latest_version, min_supported_version, updated_at FROM app_settings"
+            "SELECT platform, latest_version, min_supported_version, corrects_prayer_times, updated_at FROM app_settings"
         ).fetchall()
     saved = {row["platform"]: AdminSettings(**dict(row)) for row in rows}
     return AllSettings(ios=saved.get("ios"), android=saved.get("android"))
@@ -82,6 +85,7 @@ def save_app_settings(platform: Platform, new: NewSettings) -> SavedSettings:
         "platform": platform,
         "latest": new.latest_version,
         "minimum": new.min_supported_version,
+        "corrects_prayer_times": new.corrects_prayer_times,
         "updated_at": updated_at,
     }
     # A higher minimum forces people to update, so it must be repeated on purpose.
@@ -89,9 +93,11 @@ def save_app_settings(platform: Platform, new: NewSettings) -> SavedSettings:
     with connect() as db:
         if confirmed:
             db.execute(
-                "INSERT INTO app_settings (platform, latest_version, min_supported_version, updated_at) "
-                "VALUES (:platform, :latest, :minimum, :updated_at) "
+                "INSERT INTO app_settings "
+                "(platform, latest_version, min_supported_version, corrects_prayer_times, updated_at) "
+                "VALUES (:platform, :latest, :minimum, :corrects_prayer_times, :updated_at) "
                 "ON CONFLICT (platform) DO UPDATE SET latest_version = excluded.latest_version, "
+                "corrects_prayer_times = excluded.corrects_prayer_times, "
                 "min_supported_version = excluded.min_supported_version, updated_at = excluded.updated_at",
                 **values,
             )
@@ -99,6 +105,7 @@ def save_app_settings(platform: Platform, new: NewSettings) -> SavedSettings:
             # One statement both checks the saved minimum and writes, so no other save can come in between.
             changed = db.execute(
                 "UPDATE app_settings SET latest_version = :latest, min_supported_version = :minimum, "
+                "corrects_prayer_times = :corrects_prayer_times, "
                 "updated_at = :updated_at WHERE platform = :platform AND min_supported_version >= :minimum",
                 **values,
             ).rowcount
@@ -108,5 +115,6 @@ def save_app_settings(platform: Platform, new: NewSettings) -> SavedSettings:
         platform=platform,
         latest_version=new.latest_version,
         min_supported_version=new.min_supported_version,
+        corrects_prayer_times=new.corrects_prayer_times,
         updated_at=updated_at,
     )

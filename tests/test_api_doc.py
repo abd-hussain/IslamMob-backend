@@ -83,7 +83,8 @@ def example_of(route: str) -> dict:
 def test_app_settings_answer_as_the_document_says(client: TestClient, admin: TestClient) -> None:
     body = example_of("PUT /v1/admin/app-settings/{platform}")
     saved = admin.put("/v1/admin/app-settings/ios", json=body).json()
-    assert set(saved) == {"platform", "latest_version", "min_supported_version", "updated_at"}
+    assert set(saved) == {"platform", "latest_version", "min_supported_version", "corrects_prayer_times", "updated_at"}
+    assert saved["corrects_prayer_times"] is body["corrects_prayer_times"]
     assert client.get("/v1/app-settings/ios").json() == example_of("GET /v1/app-settings/{platform}")
 
     both, documented = admin.get("/v1/admin/app-settings").json(), example_of("GET /v1/admin/app-settings")
