@@ -856,7 +856,7 @@ Decided by the founder: **only our server.** Newer app versions **never read Fir
 For the app and the website. The **selected country** sets the date (the founder's decision), also when another country's calculation method is chosen. Everything is worked out on the phone or in the browser; nothing about the person is sent.
 
 1. Read `GET /v1/hijri`: the app at every start and return, in the background. Save the last good answer. A good answer **replaces** the saved one whole, also when it is empty, so a correction or a removal takes effect. A failed or unreadable answer keeps the saved one.
-2. Take the selected country, then its authority. With one authority, that one. With more than one, the person chooses, and the choice is saved by `id`. **Ask them once to choose** (the founder's decision); never choose for them.
+2. Take the selected country, then its authority. With one authority, that one. With more than one, the person chooses, and the choice is saved by `id`. **Ask them once to choose** (the founder's decision); never choose for them. Until they have chosen, show the calculated Umm al-Qura date with «تقويم أم القرى».
 3. For a day, take the authority's newest month whose `starts_on` is that day or earlier. Count `n` = day − `starts_on` + 1.
 4. **It is day `n` of that announced month** when `n` is 29 or less, or when `n` is 30 and the month right after it is also in the list (it then starts later).
 5. **Otherwise the date is calculated:** no such month, `n` above 30, or `n` = 30 with the next month not entered yet (that day may already be the 1st). Show the app's Umm al-Qura date.
