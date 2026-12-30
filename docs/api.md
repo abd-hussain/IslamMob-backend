@@ -770,7 +770,11 @@ Adds an authority to a country (201), or changes its names (200). Its months sta
 {"name_ar": "جهة للمثال", "name_en": "Example authority"}
 ```
 
-Both names are required: 1 to 100 characters, not only spaces. Any other field is a 422. The answer:
+Both names are required: 1 to 100 characters, with at least one letter. Spaces, punctuation or invisible direction marks alone are not a name, so every authority in `GET /v1/hijri` has two names to show. They are saved and served exactly as sent. Any other field is a 422.
+
+**Where one of the two names isn't confirmed yet, don't add that authority, and never type a stand-in.** On 30 December 2026 the English names for Bahrain, Sudan and Mauritania wait for the founder's answer.
+
+The answer:
 
 ```json
 {"country": "IQ", "id": "example_a", "name_ar": "جهة للمثال", "name_en": "Example authority"}

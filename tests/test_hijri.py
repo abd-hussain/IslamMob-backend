@@ -240,6 +240,12 @@ def test_a_wrong_address_is_422(client: TestClient, admin: TestClient, path: str
     [
         {},
         {"name_ar": "جهة"},
+        {"name_en": "Example authority"},
+        {**NAMES, "name_ar": ""},
+        {**NAMES, "name_ar": "   "},
+        {**NAMES, "name_ar": "\u200f"},  # an invisible direction mark: nothing to show
+        {**NAMES, "name_en": "\u200b \u200e"},
+        {**NAMES, "name_en": "-"},
         {**NAMES, "name_en": "   "},
         {**NAMES, "name_en": ""},
         {**NAMES, "name_en": "a" * 101},
@@ -252,6 +258,23 @@ def test_a_wrong_address_is_422(client: TestClient, admin: TestClient, path: str
 def test_wrong_names_are_422_and_save_nothing(client: TestClient, admin: TestClient, body: dict) -> None:
     assert admin.put(address(), json=body).status_code == 422
     assert listed(client) == []
+
+
+@pytest.mark.parametrize("field", ["name_ar", "name_en"])
+def test_a_change_cannot_take_a_served_name_away(client: TestClient, admin: TestClient, field: str) -> None:
+    add(admin)
+    assert add(admin, **{field: "\u200f"}).status_code == 422
+    [country] = listed(client)
+    assert country["authorities"] == [{"id": "awqaf", **NAMES, "months": []}]
+
+
+def test_names_are_served_exactly_as_entered(client: TestClient, admin: TestClient) -> None:
+    """Quotation marks, brackets, an apostrophe and Arabic vowel marks: nothing is trimmed or rewritten."""
+    names = {"name_ar": "جِهَةٌ «لِلْمِثَالِ» (م)", "name_en": "Example’s \"authority\", (m) al-Ifta'"}
+    assert add(admin, **names).status_code == 201
+    [country] = listed(client)
+    [authority] = country["authorities"]
+    assert {key: authority[key] for key in names} == names
 
 
 @pytest.mark.parametrize("body", [{}, {"starts_on": None}, {"starts_on": 20270208}, {"starts_on": "2027-02-08", "x": 1}])
