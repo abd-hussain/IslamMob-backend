@@ -353,7 +353,8 @@ The names and dates below are made up, to show the shape. They are not announcem
 | `month` | The Hijri year and month, such as `1448-09` |
 | `starts_on` | The Gregorian day that is the 1st of that month, `YYYY-MM-DD` |
 
-- **Nothing entered is said by absence**, never filled in by the server: a country with no authority is not in `countries`, and an authority with nothing entered has `months: []`. With nothing at all: `{"countries": []}`. The reader then shows the calculated Umm al-Qura date, with its label (section 7, "The Hijri date").
+- A new database includes [17 authorities in 15 countries](../drafts/hijri-authority-names.md), each with both names and `months: []`. Only Iraq and Lebanon have two authorities each. A name alone does not announce a date.
+- Countries without authorities are absent. If all authorities are removed the answer is `{"countries": []}`. When no announcement applies, show the calculated Umm al-Qura date with its label (section 7, "The Hijri date").
 - Countries are ordered by `country`, authorities by `id`, months from the oldest to the newest. **The order says nothing about which authority to show first.**
 - A correction or a removal by the founder shows here at once. The answer carries `Cache-Control: no-store`.
 - **From a browser:** any page may read it (`Access-Control-Allow-Origin: *`; for an address in `ISLAMMOB_ADMIN_ORIGINS`, that address). It is public, and no cookie or sign-in is involved. Send a plain `GET` without extra headers.
@@ -752,9 +753,11 @@ Errors: 401.
 
 ### Hijri months
 
-The founder enters each month once an authority has announced it. **The server has no list of countries or authorities of its own, and never enters or works out a date.** The panel reads what is saved with `GET /v1/hijri`.
+The panel reads `GET /v1/hijri` and uses the returned IDs. The founder enters each month once an authority has announced it. The server never supplies a date on its own.
 
-**Which authorities to enter:** see the Islamic Reviewer's [list of calendars by country](hijri-calendars.md) (30 December 2026). Its `Certainty` column says how far each row was checked. Never add these as authorities:
+Use the Islamic Reviewer's [Arabic and English names and panel IDs](../drafts/hijri-authority-names.md). Migration `007` adds the 17 complete pairs once, only in countries with no saved authorities. It leaves existing countries, IDs and months untouched. Restoring a backup made after this migration preserves edits and removals. Earlier backups receive the migration after their rows are restored.
+
+The older [list of calendars by country](hijri-calendars.md) records sources and certainty only. Some names there are outdated. Leave out the following entries.
 - Saudi Arabia's «Umm al-Qura» row. It is the calculated calendar inside the app, and as an authority its date would be labelled «حسب إعلان بلدك».
 - The five left out until confirmed (note 1 at the end of the list): Sanaa, Kurdistan Region, Libya's second fatwa committee, Djibouti, Comoros.
 

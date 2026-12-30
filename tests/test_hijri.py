@@ -18,6 +18,13 @@ NAMES = {"name_ar": "جهة للمثال", "name_en": "Example authority"}
 
 
 @pytest.fixture(autouse=True)
+def no_authorities(database: str) -> None:
+    """Exercise manual entry from an empty list. test_hijri_calendars checks the initial list."""
+    with connect() as db:
+        db.execute("DELETE FROM hijri_authorities")
+
+
+@pytest.fixture(autouse=True)
 def today(monkeypatch: pytest.MonkeyPatch) -> None:
     """Autouse, so it is set before the admin signs in."""
     monkeypatch.setattr(clock, "utc_now", lambda: NOW)

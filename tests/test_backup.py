@@ -161,6 +161,46 @@ def test_save_delete_restore_compare(
     assert migrate() == []
 
 
+def test_restore_preserves_edits_and_removals_of_initial_authorities(
+    admin: TestClient, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jordan = "/v1/admin/hijri/JO/general-iftaa-department"
+    names = {"name_ar": "جهة للاختبار", "name_en": "Edited authority"}
+    assert admin.put(jordan, json=names).status_code == 200
+    assert admin.put(f"{jordan}/months/1447-09", json={"starts_on": "2026-02-18"}).status_code == 201
+    assert admin.delete("/v1/admin/hijri/LB/dar-al-fatwa").status_code == 204
+    before = client.get("/v1/hijri").json()
+    saved = backup.backup(str(tmp_path / "backups"))
+    assert admin.delete("/v1/admin/hijri/SA/supreme-court").status_code == 204
+
+    answer_with(monkeypatch, phrase())
+    assert backup.restore(str(saved)) == 0
+    assert migrate() == []
+    assert client.get("/v1/hijri").json() == before
+
+
+def test_restore_before_007_adds_only_missing_countries(
+    admin: TestClient, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with connect() as open_db:
+        open_db.execute("DELETE FROM hijri_authorities")
+        open_db.execute("DELETE FROM schema_migrations WHERE name = '007_hijri_authorities.sql'")
+    path = "/v1/admin/hijri/IQ/earlier"
+    names = {"name_ar": "جهة للاختبار", "name_en": "Earlier authority"}
+    assert admin.put(path, json=names).status_code == 201
+    assert admin.put(f"{path}/months/1447-09", json={"starts_on": "2026-02-18"}).status_code == 201
+    [iraq] = client.get("/v1/hijri").json()["countries"]
+    saved = backup.backup(str(tmp_path / "backups"))
+
+    answer_with(monkeypatch, phrase())
+    assert backup.restore(str(saved)) == 0
+    countries = client.get("/v1/hijri").json()["countries"]
+    assert len(countries) == 15
+    assert [row for row in countries if row["country"] == "IQ"] == [iraq]
+    [lebanon] = [row for row in countries if row["country"] == "LB"]
+    assert len(lebanon["authorities"]) == 2
+
+
 def test_the_real_commands(database: str, filled: TestClient, tmp_path: Path) -> None:
     """./scripts.sh backup and restore, typed from another folder, with a relative name."""
     environment = {
