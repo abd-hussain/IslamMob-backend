@@ -750,6 +750,12 @@ Errors: 401.
 
 The founder enters each month once an authority has announced it. **The server has no list of countries or authorities of its own, and never enters or works out a date.** The panel reads what is saved with `GET /v1/hijri`.
 
+**Which authorities to enter:** see the Islamic Reviewer's [list of calendars by country](hijri-calendars.md) (30 December 2026). Its `Certainty` column says how far each row was checked. Never add these as authorities:
+- Saudi Arabia's «Umm al-Qura» row. It is the calculated calendar inside the app, and as an authority its date would be labelled «حسب إعلان بلدك».
+- The five left out until confirmed (note 1 at the end of the list): Sanaa, Kurdistan Region, Libya's second fatwa committee, Djibouti, Comoros.
+
+**Yemen and Libya:** without those five, each has one authority in the list. Once it is added, the app uses it for everyone in that country without asking (section 7). **Don't add either before the founder has decided this.**
+
 In the address: `country` is two capital letters; `authority` is 2 to 40 of `a-z 0-9 _ -`, starting with a letter or digit; `month` is the Hijri year and month, such as `1448-09`. Any other form is a 422.
 
 ### `PUT /v1/admin/hijri/{country}/{authority}`
@@ -862,12 +868,12 @@ Decided by the founder: **only our server.** Newer app versions **never read Fir
 For the app and the website. The **selected country** sets the date (the founder's decision), also when another country's calculation method is chosen. Everything is worked out on the phone or in the browser; nothing about the person is sent.
 
 1. Read `GET /v1/hijri`: the app at every start and return, in the background. Save the last good answer. A good answer **replaces** the saved one whole, also when it is empty, so a correction or a removal takes effect. A failed or unreadable answer keeps the saved one.
-2. Take the selected country, then its authority. With one authority, that one. With more than one, the person chooses, and the choice is saved by `id`. **What to show before they choose is not decided yet: don't just take the first.**
+2. Take the selected country, then its authority. With one authority, that one. With more than one, the person chooses, and the choice is saved by `id`. **Ask them once to choose** (the founder's decision); never choose for them. Until they have chosen, show the calculated Umm al-Qura date with «تقويم أم القرى».
 3. For a day, take the authority's newest month whose `starts_on` is that day or earlier. Count `n` = day − `starts_on` + 1.
 4. **It is day `n` of that announced month** when `n` is 29 or less, or when `n` is 30 and the month right after it is also in the list (it then starts later).
 5. **Otherwise the date is calculated:** no such month, `n` above 30, or `n` = 30 with the next month not entered yet (that day may already be the 1st). Show the app's Umm al-Qura date.
 
-An announced date is labelled «حسب إعلان بلدك», a calculated one «تقويم أم القرى» (the founder's decision). The two never mix: a month name, day and year shown together come from the same one. A calculated day may repeat or skip a number next to an announced one; its label says why. The founder's other decisions about calculated dates (the note on رمضان, شوال and ذو الحجة, and reminders) apply to every date that comes from step 5.
+An announced date is labelled «حسب إعلان بلدك», a calculated one «تقويم أم القرى» (the founder's decision). The two never mix: a month name, day and year shown together come from the same one. A calculated day may repeat or skip a number next to an announced one; its label says why. The founder's other decisions about calculated dates (the note on رمضان, شوال and ذو الحجة, and reminders) apply to every calculated date (steps 2 and 5).
 
 ### The phone's `id` rule
 
