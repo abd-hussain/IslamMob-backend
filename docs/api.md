@@ -44,16 +44,18 @@ The commands `./scripts.sh start`, `create-admin`, `import` and `compare` are bu
 | Mushaf PDFs and preview images (Firebase) | Yes: files | |
 | Firebase Cloud Messaging | **No, never** | |
 | Firebase Analytics, Crashlytics | No | Not part of this move |
-| `user_contacts`, `posts`, `registered_users` | No | Contacts must stop being uploaded; no screen uses posts or sign-in |
+| `user_contacts` | No | Not part of this move. The founder's decision (29 December 2026): the new app saves contacts only when the user ticks a box that says why and for how long (not built yet). The server never stores them |
+| `posts`, `registered_users` | No | No screen uses posts or sign-in |
 | Remote Config | Nothing to move | Unused. New settings start on the server |
 
 ## 2. How the app uses Firebase today
 
-Read from `IslamMob-mobile` and checked against its code again on 28 December 2026. Nothing was run, and the Firebase data itself and its security rules were **not** seen.
+This section describes **version 2.1.0**, the one in the stores. It was read from the code of `IslamMob-mobile`, last on 30 December 2026 from the newer code on `dev`; where `dev` is known to behave differently, that is said. Nothing was run, and the Firebase data itself and its security rules were **not** seen.
 
 **Update check** (`version_usecase.dart`, called from `main_container.dart`)
-- Reads `latestVersion` and `minSupportedVersion` from the document for the platform. Below the minimum: forced update. Below the latest: optional update.
-- Skipped in debug builds. Offline, missing or failed: no popup.
+- Reads `latestVersion` and `minSupportedVersion` from the document for the platform. Below the minimum: a pop-up without "Skip" (the "forced" update). Below the latest: the same pop-up with "Skip for now".
+- **"Forced" can be avoided on Android.** A tap outside the pop-up does not close it, but **Android's Back button does**: nothing blocks it (`version_dialog.dart`, `version_update_widget.dart`). The app can then be used until the check shows the pop-up again. Read from the code, not tried on a phone.
+- Skipped in debug builds. Offline or a failed read: no pop-up. A missing version, or one that is not text: no pop-up. A version with letters counts as 0.
 - It removes the dots and compares whole numbers, so `3.0` (30) counts as older than `2.1.0` (210).
 
 **Mushaf list** (`quran_prints_usecase.dart`, used by first start and by the Mushaf screen)
@@ -73,13 +75,15 @@ Read from `IslamMob-mobile` and checked against its code again on 28 December 20
 
 - The list is read without a sort order, so Mushafs appear in the order of their Firestore document names.
 - One field of an unexpected type in **any** document, hidden or not (a number as `name_referance`, text as `hidden`), makes 2.1.0 show no Mushaf at all.
+- The numbers **inside** the page lists are not checked. Text or a decimal where a whole number belongs leaves the copy listed, but once it is chosen its Index no longer opens from the reader, and the last page read is not saved.
 - A PDF is written straight to its final name, and counts as downloaded if a file with that name exists. Nothing checks that it is complete.
 - A failed download is only logged: the progress window stays, with nothing but Cancel.
-- "Use" saves on the phone the `id`, both page lists and last page `1` (`setQuranCopyInDB`). The page lists are never updated after that.
+- "Use" saves on the phone the `id`, both page lists and last page `1` (`setQuranCopyInDB`). The saved page lists change only if the user presses "Use" again, which also resets the last page to 1.
 - The last page read and the bookmarks are page numbers, kept once for all Mushafs, not per copy.
 - The Quran tab opens the chosen file if it exists, without checking it.
-- With no internet, both screens show only "no internet" and retry, so first start has no Skip.
-- If the list cannot be read while the phone is online, the loading animation never ends. In first start, `quran_copy_view.dart` draws its Skip button only with the loaded list.
+- With no internet, both screens show only "no internet" and retry.
+- **The loading animation never ends** when the list cannot be read while the phone is online, **and also when the list is empty or every copy in it is hidden**.
+- **First start has no Skip in any of these cases**: 2.1.0 draws it only with a loaded list. This also traps people who already use the app, because **Change Location** and **Factory Reset** open first start again: they cannot get past the Mushaf step until a list loads. (`dev` already always shows Skip.)
 
 ## 3. Rules for every route
 
@@ -538,7 +542,7 @@ Errors: 401, 409 a change other than `position` to a published, hidden or withdr
 
 ### `POST /v1/admin/mushafs/{id}/review`
 
-Records the result of the Islamic Reviewer's check of the whole copy: id, texts, language, riwayah, preview, PDF and page lists.
+Records the result of the Islamic Reviewer's check of the whole copy: id, texts, language, print (which printed edition it is), riwayah, preview, PDF and page lists.
 
 Decided by the founder: the founder records the reviewer's result in the panel. Without a `passed` result the copy cannot be published.
 
@@ -860,7 +864,7 @@ Decided by the founder: **only our server.** Newer app versions **never read Fir
 | Everything else | Inside the app already |
 
 - **Offline, the Mushaf screens show the saved list:** a downloaded Mushaf can be chosen, and a download says that it needs internet. With no saved list: a message and "Try again".
-- **First start always has Skip:** while loading, offline, after an error and with an empty list.
+- **First start always has Skip:** while loading, offline, after an error and with an empty list, also when Change Location or Factory Reset opened it again.
 - Every build has a server address (section 3).
 
 ### The Hijri date
@@ -887,7 +891,7 @@ The stricter rule for new ids (section 5) is the server's business; the app does
 
 ### What counts as a list
 
-- A **valid** server answer is a 200 whose JSON has a `mushafs` and a `withdrawn` array. Every `mushafs` entry has: an `id` that fits the phone rule and appears once, `name` and `language` as text, `pdf.url`, `pdf.size_bytes` (whole number), `pdf.sha256` (64 of `0-9 a-f`) and both complete page lists with whole numbers. Release builds also require `https` in `pdf.url` and in a `preview_url` that is not `null`. Every `withdrawn` entry has an `id` that fits the phone rule, `replaced_by` (such an id or `null`) and `replacement_coming` (`true` or `false`).
+- A **valid** server answer is a 200 whose JSON has a `mushafs` and a `withdrawn` array. Every `mushafs` entry has: an `id` that fits the phone rule and appears once, `name`, `description` and `language` as text, `preview_url` as text or `null`, `pdf.url`, `pdf.size_bytes` (whole number), `pdf.sha256` (64 of `0-9 a-f`) and both complete page lists with whole numbers of 1 or higher. Release builds also require `https` in `pdf.url` and in a `preview_url` that is not `null`. Every `withdrawn` entry has an `id` that fits the phone rule, `replaced_by` (such an id or `null`) and `replacement_coming` (`true` or `false`).
 - **A valid empty list replaces the saved one.** The app then shows no Mushafs. The chosen, downloaded Mushaf still opens, unless it is withdrawn.
 - **A failed or invalid answer does not replace the saved list** (no connection, time-out, error code, unreadable, one bad entry). But in any 200 JSON answer, every `withdrawn` entry whose `id` fits the phone rule is still obeyed, even when something else in that answer is bad.
 - So that sizes and withdrawals are known, the app also asks for the list in the background at every start, every return to the app and when the Quran tab opens. Nothing waits for it.
@@ -997,13 +1001,21 @@ Version 2.1.0 reads Firebase and will keep doing so. **Remove, rename or move no
 | Every release | `version/ios` and `version/android` | App settings for `ios` and `android` |
 | New Mushaf | A new `quran_prints` document and file | New copy: upload, review, publish |
 | Corrected PDF or page numbers | A new document with a new `fieldName`, and a new file if the PDF was wrong; the old one gets `hidden: true` | A new copy with that same new `id`; the old one is withdrawn |
-| A Mushaf fails its check | `hidden: true` | Hidden (by the failed review, or by Hide); withdrawn if the Quran file or page numbers are wrong |
+| A Mushaf fails its check | `hidden: true`, with a checked copy visible (below) | Hidden (by the failed review, or by Hide); withdrawn if the Quran file or page numbers are wrong |
 
-**Nothing can remove a copy from a 2.1.0 phone.** `hidden: true` only stops new downloads. The one way to reach those phones is a forced update to a version that handles withdrawals (a higher `minSupportedVersion` in Firebase), which is the founder's decision each time.
+**Nothing can remove a copy from a 2.1.0 phone.** `hidden: true` only stops new downloads: a phone that has the file goes on reading it.
+
+**When a copy that 2.1.0 shows is wrong** (the founder's decisions, 29 December 2026):
+
+1. **Have one fully checked copy ready first, then hide the wrong one at once.** In `quran_prints`, make sure a checked copy is visible, then set `hidden: true` on the wrong one. Never leave no copy visible: 2.1.0 then loads forever and traps people in first start (section 2). Prepare the checked copy before any problem appears.
+2. **Ask for the update:** a higher `minSupportedVersion` in Firebase, to a version that handles withdrawals. Only once the stores show that version: before that there is nothing to update to.
+3. **Also send a notification that names the wrong copy** (Firebase Cloud Messaging), after testing that it arrives on a phone with 2.1.0.
+
+This does not reach everyone for certain: Android's Back button closes the update pop-up, a notification reaches only phones that allow notifications, and **no step removes the file**.
 
 Only a copy that passed its review goes into Firebase. Type page numbers as numbers and `hidden` as true/false. After a Mushaf change, run the compare script.
 
-In Firebase, always write versions as three single digits (`3.0.0`), and give releases such numbers while 2.1.0 is in use. Check `minSupportedVersion` twice before saving it in the Firebase console: nothing there knows that it forces people to update.
+In Firebase, always write versions as three single digits (`3.0.0`), and give releases such numbers while 2.1.0 is in use. Check `minSupportedVersion` twice before saving it in the Firebase console: nothing there knows that it forces people to update, and an iPhone cannot close that pop-up.
 
 Newer versions never read it. Removing the data in Firebase is a later decision, taken when 2.1.0 is no longer used.
 

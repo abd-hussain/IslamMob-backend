@@ -170,6 +170,20 @@ def test_the_answers_have_the_fields_of_the_document(client: TestClient, admin: 
     assert saved.keys() == copy.keys() and saved["review"].keys() == copy["review"].keys()
 
 
+def test_every_listed_copy_passes_the_phones_rule(client: TestClient, admin: TestClient) -> None:
+    """docs/api.md, "What counts as a list": one bad entry and the phone refuses the whole list."""
+    published(admin, "example_mushaf")
+    imported(admin, "Madinah.v2", description="", preview_file=None)  # the barest copy there can be
+    copies = phone(client)["mushafs"]
+    assert len(copies) == 2
+    for copy in copies:
+        assert all(isinstance(copy[field], str) for field in ("name", "description", "language")), copy["id"]
+        assert copy["preview_url"] is None or isinstance(copy["preview_url"], str), copy["id"]
+        for field, keys in mushafs.PAGE_LISTS.items():
+            assert list(copy[field]) == keys, copy["id"]
+            assert all(type(page) is int and page >= 1 for page in copy[field].values()), copy["id"]
+
+
 def test_mushafs_come_in_the_order_of_position_then_id(client: TestClient, admin: TestClient) -> None:
     for id, position in (("ccc", 1), ("bbb", 2), ("aaa", 2)):
         published(admin, id, position=position)
