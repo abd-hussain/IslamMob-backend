@@ -34,7 +34,7 @@ Run `import` before adding any copy by hand. It says what it could not take, and
 
 Uploaded files are kept outside the project, in `~/IslamMob-data/files_dev` (`ISLAMMOB_FILES_DIR`). `./scripts.sh backup` saves them together with the database.
 
-**Entering a Hijri month**, signed in the same way: add the authority once with `PUT /v1/admin/hijri/{country}/{authority}` (such as `JO` and `awqaf`, with its Arabic and English name). Then, each time it announces a month, `PUT .../months/{month}` with the Gregorian day the month starts, such as `1448-09` and `{"starts_on": "2027-02-08"}` (an example, not an announcement). Enter only what was announced. Everybody reads `GET /v1/hijri`. The rules are in `docs/api.md`, section 5.
+**Entering a Hijri month**, signed in the same way: add the authority once with `PUT /v1/admin/hijri/{country}/{authority}` (such as `JO` and `ifta`, with its Arabic and English name). Then, each time it announces a month, `PUT .../months/{month}` with the Gregorian day the month starts, such as `1448-09` and `{"starts_on": "2027-02-08"}` (an example, not an announcement). Enter only what was announced. Everybody reads `GET /v1/hijri`. The rules are in `docs/api.md`, section 5.
 
 **How many installs each invite link brought:** signed in the same way, run `GET /v1/admin/referrals`. The invitation routes are in `docs/api.md`, section 4.
 
