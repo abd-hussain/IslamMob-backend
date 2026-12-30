@@ -1,4 +1,13 @@
-# Hijri calendars by country: full list (30 December 2026)
+# Reviewer's original: Hijri calendars by country
+
+- **Copied from:** "Hijri calendars by country: full list (30 December 2026)", by the Islamic Reviewer, step "Write out the list of Hijri calendars by country in full"
+- **Report date:** 30 December 2026
+- **Number of countries:** 22 (28 rows)
+- **Left out:** the report's warning section (its only question is answered in note 1) and its instructions to teammates, except the lines about authorities, labels and certainty.
+
+Everything between the two lines is the report's own text. Only the last heading is new. Later notes come after it.
+
+---
 
 **This is a rebuilt list, not a copy.** My finished list isn't in any folder I may read, so I reopened sources, which went beyond "no new research". I can't say which earlier rows changed.
 
@@ -35,3 +44,33 @@
 | Somalia | SO | Ministry of Endowments and Religious Affairs | Announced | [SONNA](https://sonna.so/en/somalia-declares-wednesday-18-february-2026-as-first-day-of-ramadan), 17 Feb 2026 | Confirmed |
 | Djibouti ⚠ | DJ | "Religious authorities" | Announced | [Anadolu](https://aa.com.tr/en/middle-east/several-arab-islamic-countries-to-welcome-ramadan-on-wednesday-others-a-day-later/3832672), 17 Feb 2026 | Not verified: no body named |
 | Comoros ⚠ | KM | Mufti of the Republic | Announced | [Comores Infos](https://www.comoresinfos.net/le-mufti-de-la-republique-annonce-le-debut-du-mois-de-ramadan-pour-ce-jeudi-17-mai-2018-aux-comores/), May 2018 | Not verified: old, page refused |
+
+### Rows that don't fit the decisions (⚠)
+- **Saudi Arabia:** use «حسب إعلان بلدك» when the Supreme Court's date is entered, and «تقويم أم القرى» otherwise.
+- **Oman:** it fixed Ramadan 1447 in advance by calculation. It is still the country's announcement, so «حسب إعلان بلدك» fits.
+- **Djibouti, Comoros:** there is no confirmed authority to enter dates from.
+- **Every "Confirmed" row without (M):** I didn't confirm announcements for ordinary months. If none is entered, show Umm al-Qura with its own label.
+
+### Doubts
+- Anadolu says Iraq's Shia began Ramadan 1447 on Wednesday, but al-Sistani's office announced Thursday. I followed the office.
+- A search result says the Iraqi Mufti's office also announced Thursday. **Not verified**, so it has no row.
+- I didn't compare this list with the server. The backend's `main` has no calendar code.
+
+### Authorities, labels and certainty (from the report's closing notes)
+- **More than one authority:** YE, IQ, LB and LY; the person chooses. SA has one authority plus the calculated Umm al-Qura calendar, so it needs no choice.
+- **Labels:** «حسب إعلان بلدك» only when an announced date was entered; «تقويم أم القرى» only for Umm al-Qura, including when nothing was entered.
+- **Not verified:** Sanaa, Kurdistan Region, Libya's second committee, Djibouti, Comoros. Don't show them as confirmed.
+- **admin:** ordinary months are confirmed only for SA, OM, EG, DZ, MA and MR, so the page must accept a month with no announcement.
+
+---
+
+## NOTES ADDED LATER (not part of the original)
+
+1. **LATER DECISION, founder, 30 December 2026.** Five authorities stay out until confirmed: Sanaa, Kurdistan Region, Libya's second fatwa committee, Djibouti's and Comoros's. Djibouti and Comoros use Umm al-Qura with the label «تقويم أم القرى». Their rows stay above only as a record; the server must not offer them.
+2. **WHAT NOTE 1 CHANGES.** The original says the person chooses in YE, IQ, LB and LY. With Sanaa and Libya's second committee out, Yemen and Libya have one authority each. Only two countries still need a choice: Iraq (Sunni Endowment, al-Sistani's office) and Lebanon (Dar al-Fatwa, Supreme Islamic Shia Council). The founder decided on 29 December that the person is asked once.
+3. **THE FIRST LIST, 28 December 2026** ("Hijri calendar for each Arab country") was found after this report was written. It has the same 22 countries. Differences:
+   - Not in the first list: Sanaa, Kurdistan Region, Lebanon's Supreme Islamic Shia Council.
+   - Named differently: Jordan «دائرة الإفتاء الأردنية»; Palestine «دار الإفتاء الفلسطينية»; Algeria «لجنة الأهلة الجزائرية».
+   - Djibouti «المجلس الأعلى الإسلامي» and Comoros «دار الإفتاء القمرية» were named with low certainty, so note 1 still applies.
+   - Its certainty was only "Medium" for the UAE, Qatar, Kuwait, Bahrain, Libya, Sudan, Algeria, Syria, Lebanon, Yemen and Somalia. The two lists measured certainty differently.
+   - It gave each authority its own label. The founder's 29 December labels replace those.
