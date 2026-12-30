@@ -144,10 +144,14 @@ Errors: 503 not ready. The answer does not say why; the server's own log does.
 `platform` is `ios` or `android`: the app asks for its own. Replaces the `version` documents. Later settings are added to this answer as new fields.
 
 ```json
-{"platform": "ios", "latest_version": "3.0.0", "min_supported_version": "2.1.0"}
+{"platform": "ios", "latest_version": "3.0.0", "min_supported_version": "2.1.0", "corrects_prayer_times": true}
 ```
 
 The app compares versions **part by part as numbers**, not by removing the dots.
+
+`corrects_prayer_times` is a boolean for this platform. It defaults to `false`, including for existing settings and versions imported from Firebase. Treat a missing field from an older server as `false`.
+
+Hide prayer times in the update message **only** when the installed version is below `min_supported_version` and `corrects_prayer_times` is `true`. The flag alone never forces an update. Ignore it for optional updates. Without a fresh answer, show no update message and keep prayer times available (section 7).
 
 Errors: 404 not filled in yet, 422 unknown platform.
 
@@ -401,7 +405,7 @@ No body. Both platforms; `null` if not filled in.
 
 ```json
 {
-  "ios": {"latest_version": "3.0.0", "min_supported_version": "2.1.0", "updated_at": "2026-12-28T12:00:00Z"},
+  "ios": {"latest_version": "3.0.0", "min_supported_version": "2.1.0", "corrects_prayer_times": true, "updated_at": "2026-12-28T12:00:00Z"},
   "android": null
 }
 ```
@@ -411,14 +415,16 @@ Errors: 401.
 ### `PUT /v1/admin/app-settings/{platform}`
 
 ```json
-{"latest_version": "3.0.0", "min_supported_version": "2.1.0", "confirm_min_supported_version": "2.1.0"}
+{"latest_version": "3.0.0", "min_supported_version": "2.1.0", "corrects_prayer_times": true, "confirm_min_supported_version": "2.1.0"}
 ```
 
 **A higher minimum forces people to update, so it must be confirmed.** When the minimum is higher than the saved one, or nothing is saved yet, `confirm_min_supported_version` must repeat it. The panel first asks "Is this version in the store? Everyone below it must update.", and sends the field only after yes. Otherwise the field is not needed (leave it out or send `null`; if sent, it is written like a version). Any other field is a 422. Two saves at the same moment cannot get round the confirmation: the minimum is compared with the one saved at the instant of writing.
 
-Answers 200 with `platform`, `latest_version`, `min_supported_version` and `updated_at`.
+Set `corrects_prayer_times` to `true` when the required update corrects prayer times. Send the switch value on every save for that platform. Omitting it saves `false`, even if it was previously `true`. Only JSON booleans are accepted.
 
-Errors: 401, 409 the higher minimum is not confirmed, 422 unknown platform, a version that is not three single digits, or a minimum above the latest.
+Answers 200 with `platform`, `latest_version`, `min_supported_version`, `corrects_prayer_times` and `updated_at`.
+
+Errors: 401, 409 the higher minimum is not confirmed, 422 unknown platform, a version that is not three single digits, a minimum above the latest, or a non-boolean `corrects_prayer_times` (including `null`).
 
 ### Mushaf copies: states and locks
 
@@ -810,7 +816,7 @@ Errors: 401, 404 nothing saved for this month, 422.
 
 | Table | Columns |
 |---|---|
-| `app_settings` | `platform` (key), `latest_version`, `min_supported_version`, `updated_at` |
+| `app_settings` | `platform` (key), `latest_version`, `min_supported_version`, `updated_at`, `corrects_prayer_times` |
 | `mushafs` | `id` (key), `name`, `description`, `language`, `preview_file`, `pdf_file`, `sorah_to_page_numbers`, `juz_to_page_numbers`, `hidden`, `position`, `revision`, `review_result`, `review_date`, `review_note`, `published_at`, `withdrawn_at`, `replaced_by`, `replacement_coming`, `updated_at`, `riwayah` |
 | `files` | `name` (key), `content_type`, `size_bytes`, `created_at` |
 | `hijri_authorities` | `country` and `id` (key together), `name_ar`, `name_en` |

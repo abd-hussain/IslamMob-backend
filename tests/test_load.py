@@ -22,7 +22,7 @@ from tests.listening import database_connections, server
 from tests.test_mushafs import phone, published, withdraw
 
 MIB = 1024 * 1024
-VERSIONS = {"latest_version": "3.0.0", "min_supported_version": "2.1.0"}
+VERSIONS = {"latest_version": "3.0.0", "min_supported_version": "2.1.0", "corrects_prayer_times": False}
 
 
 def prepare(admin: TestClient, size: int, copies: int = 2) -> dict:
