@@ -313,6 +313,11 @@ def _replace_rows(db: Database, migrations: list[str], data: Data) -> None:
     for table in reversed((*SAVED, *NOT_SAVED, "schema_migrations")):
         db.execute(f"DROP TABLE IF EXISTS {table}")
     run_migrations(db, only=migrations)  # the tables as they were when the backup was made
+    # Migrations can insert rows (007). The backup includes edits and deletions of those rows.
+    tables = _tables(db)
+    for table in reversed(SAVED):
+        if table in tables:
+            db.execute(f"DELETE FROM {table}")
     for table in SAVED:
         for row in data.get(table, []):
             # A copy may name a replacement that is not in yet: those names are written afterwards.

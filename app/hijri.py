@@ -36,8 +36,9 @@ def _a_name(text: str) -> str:
         text.encode("utf-8")
     except UnicodeEncodeError:
         raise ValueError("Text") from None
-    if not text.strip() or "\0" in text:
-        raise ValueError("Text, not only spaces")
+    # A letter, because spaces and invisible direction marks would show as no name at all.
+    if not any(char.isalpha() for char in text) or "\0" in text:
+        raise ValueError("Text with at least one letter")
     return text
 
 
