@@ -74,3 +74,4 @@ Everything between the two lines is the report's own text. Only the last heading
    - Djibouti «المجلس الأعلى الإسلامي» and Comoros «دار الإفتاء القمرية» were named with low certainty, so note 1 still applies.
    - Its certainty was only "Medium" for the UAE, Qatar, Kuwait, Bahrain, Libya, Sudan, Algeria, Syria, Lebanon, Yemen and Somalia. The two lists measured certainty differently.
    - It gave each authority its own label. The founder's 29 December labels replace those.
+4. **LATER DECISION, founder, 30 December 2026.** Add neither of Yemen's nor Libya's authorities yet, so the one left in each by note 2 is not entered either. Both countries show the calculated Umm al-Qura date with its label.

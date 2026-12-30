@@ -754,7 +754,7 @@ The founder enters each month once an authority has announced it. **The server h
 - Saudi Arabia's «Umm al-Qura» row. It is the calculated calendar inside the app, and as an authority its date would be labelled «حسب إعلان بلدك».
 - The five left out until confirmed (note 1 at the end of the list): Sanaa, Kurdistan Region, Libya's second fatwa committee, Djibouti, Comoros.
 
-**Yemen and Libya:** without those five, each has one authority in the list. Once it is added, the app uses it for everyone in that country without asking (section 7). **Don't add either before the founder has decided this.**
+**Yemen and Libya: add neither of their authorities yet** (the founder's decision, 30 December 2026). Without those five, each has one in the list, and the app would use it for everyone in that country without asking (section 7). With none added, the app shows the calculated date there, with its label. The server does not refuse them: whoever enters authorities has to leave them out.
 
 In the address: `country` is two capital letters; `authority` is 2 to 40 of `a-z 0-9 _ -`, starting with a letter or digit; `month` is the Hijri year and month, such as `1448-09`. Any other form is a 422.
 
@@ -865,7 +865,7 @@ Decided by the founder: **only our server.** Newer app versions **never read Fir
 
 ### The Hijri date
 
-For the app and the website. The **selected country** sets the date (the founder's decision), also when another country's calculation method is chosen. Everything is worked out on the phone or in the browser; nothing about the person is sent.
+For the app and the website. The **selected country** sets the date (the founder's decision), also when another country's calculation method is chosen. Where the app uses Palestine's prayer times, also on a phone whose country code is Israel's, the date is Palestine's (`PS`; the founder's decision, 30 December 2026). Everything is worked out on the phone or in the browser; nothing about the person is sent.
 
 1. Read `GET /v1/hijri`: the app at every start and return, in the background. Save the last good answer. A good answer **replaces** the saved one whole, also when it is empty, so a correction or a removal takes effect. A failed or unreadable answer keeps the saved one.
 2. Take the selected country, then its authority. With one authority, that one. With more than one, the person chooses, and the choice is saved by `id`. **Ask them once to choose** (the founder's decision); never choose for them. Until they have chosen, show the calculated Umm al-Qura date with «تقويم أم القرى».

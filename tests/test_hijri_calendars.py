@@ -22,6 +22,8 @@ LEFT_OUT = {
     ("DJ", '"Religious authorities"'),
     ("KM", "Mufti of the Republic"),
 }
+# Note 4: no authority of these is added yet (Yemen, Libya).
+NOT_YET = {"YE", "LY"}
 
 
 def rows() -> list[list[str]]:
@@ -54,15 +56,16 @@ def test_the_readme_example_is_an_authority_of_the_list() -> None:
 
 def test_entered_from_the_list_only_iraq_and_lebanon_have_a_choice(client: TestClient, admin: TestClient) -> None:
     announced = [row for row in rows() if row[3] == "Announced"]
-    entered = [row for row in announced if (row[1], row[2]) not in LEFT_OUT]
-    assert len(announced) - len(entered) == len(LEFT_OUT), "a left-out name no longer matches the list"
+    confirmed = [row for row in announced if (row[1], row[2]) not in LEFT_OUT]
+    assert len(announced) - len(confirmed) == len(LEFT_OUT), "a left-out name no longer matches the list"
+    entered = [row for row in confirmed if row[1] not in NOT_YET]
     for number, row in enumerate(entered):
         names = {"name_ar": "جهة للاختبار", "name_en": row[2]}
         assert admin.put(f"/v1/admin/hijri/{row[1]}/row{number}", json=names).status_code == 201, row
 
     served = {found["country"]: len(found["authorities"]) for found in client.get("/v1/hijri").json()["countries"]}
 
-    assert len(served) == 20
+    # 22 countries, without Djibouti and Comoros (none confirmed) and without Yemen and Libya (not yet).
+    assert len(served) == 18
+    assert not {"DJ", "KM", *NOT_YET} & served.keys()
     assert {country for country, count in served.items() if count > 1} == {"IQ", "LB"}
-    # Yemen and Libya have two in the list and one left out, so the app would not ask there.
-    assert served["YE"] == served["LY"] == 1
