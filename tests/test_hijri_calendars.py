@@ -10,8 +10,8 @@ from fastapi.testclient import TestClient
 ROOT = Path(__file__).parent.parent
 SAVED = ROOT / "docs" / "hijri-calendars.md"
 NAMES = ROOT / "drafts" / "hijri-authority-names.md"
-# The reviewer's own text, between the first two "---" lines. A corrected list needs a new number.
-FINGERPRINT = "564d92f9251c2abeffea83aaf4b65e285ff5f76588ca49e7f77c59d9b59cfa87"
+# The reviewer's text with the names of note 5, between the first two "---" lines. A corrected list needs a new number.
+FINGERPRINT = "477ecead76ec70b79a1167d1a093ef89bf582db283de8ec984f0483f2f6c35b5"
 # Note 1 at the end of the list: left out until confirmed.
 LEFT_OUT = {
     ("YE", "Sanaa government"),
@@ -67,9 +67,24 @@ def test_only_iraq_and_lebanon_have_a_choice(client: TestClient) -> None:
     assert {country for country, count in served.items() if count > 1} == {"IQ", "LB"}
 
 
-def test_new_server_returns_exactly_the_reviewed_names_and_no_dates(client: TestClient) -> None:
+def reviewed_names() -> list[list[str]]:
+    """Country, id, Arabic, English."""
     table = NAMES.read_text(encoding="utf-8").split("|---|---|---|---|\n")[1].split("\n\n")[0]
-    names = [[cell.strip() for cell in line.strip("|").split("|")] for line in table.splitlines()]
+    return [[cell.strip() for cell in line.strip("|").split("|")] for line in table.splitlines()]
+
+
+def test_the_list_names_the_served_authorities_as_the_names_table_does() -> None:
+    """Nobody who types a name from the older list may type an outdated one."""
+    listed = [
+        (row[1], row[2])
+        for row in rows()
+        if row[3] == "Announced" and row[1] not in NOT_YET | PENDING_ENGLISH and (row[1], row[2]) not in LEFT_OUT
+    ]
+    assert sorted(listed) == sorted((code, f"{en} / {ar}") for code, _, ar, en in reviewed_names() if en)
+
+
+def test_new_server_returns_exactly_the_reviewed_names_and_no_dates(client: TestClient) -> None:
+    names = reviewed_names()
     assert len(names) == 20
     assert {code for code, _, _, en in names if not en} == PENDING_ENGLISH
     expected = {}

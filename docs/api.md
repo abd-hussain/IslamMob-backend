@@ -755,9 +755,9 @@ Errors: 401.
 
 The panel reads `GET /v1/hijri` and uses the returned IDs. The founder enters each month once an authority has announced it. The server never supplies a date on its own.
 
-Use the Islamic Reviewer's [Arabic and English names and panel IDs](../drafts/hijri-authority-names.md). Migration `007` adds the 17 complete pairs once, only in countries with no saved authorities. It leaves existing countries, IDs and months untouched. Restoring a backup made after this migration preserves edits and removals. Earlier backups receive the migration after their rows are restored.
+Use the Islamic Reviewer's [Arabic and English names and panel IDs](../drafts/hijri-authority-names.md). Migration `007` adds the 17 complete pairs once, only in countries with no saved authorities. It leaves existing countries, IDs, names and months untouched. The server never renames a saved authority by itself: every name saved before `007` was entered by a signed-in admin. To correct one, save it again with `PUT` below (the panel's "Change names"), under the same ID, and its months stay. Restoring a backup made after this migration preserves edits and removals. Earlier backups receive the migration after their rows are restored.
 
-The older [list of calendars by country](hijri-calendars.md) records sources and certainty only. Some names there are outdated. Leave out the following entries.
+The [list of calendars by country](hijri-calendars.md) records sources and certainty. It names the 17 authorities as the names table linked above does. Leave out the following entries.
 - Saudi Arabia's «Umm al-Qura» row. It is the calculated calendar inside the app, and as an authority its date would be labelled «حسب إعلان بلدك».
 - The five left out until confirmed (note 1 at the end of the list): Sanaa, Kurdistan Region, Libya's second fatwa committee, Djibouti, Comoros.
 
