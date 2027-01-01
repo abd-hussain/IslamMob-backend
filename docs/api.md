@@ -610,10 +610,13 @@ Answers 200 with the copy object (new `revision`):
 **A start page past the end of the file** refuses `passed`. When the server can count the pages (`pdf.page_count`, see `GET /v1/admin/mushafs`) and any sorah or juz starts after the last one, the answer is **409 and nothing is saved** (same `revision`, same `review`):
 
 ```json
-{"detail": "A start page is past the end of the PDF, which has 604 pages"}
+{"detail": "A start page is past the end of the PDF, which has 604 pages: surah 112 starts on page 605 (and 2 more surahs); juz 30 starts on page 610"}
 ```
 
-A start on the last page itself is accepted. `failed` is recorded as usual. With `pdf.page_count: null` there is no such refusal. This check is made only by this route: publish does not repeat it.
+- `detail` names the **first** surah (1 to 114) and the **first** juz (1 to 30) that start after the last page, and counts the others in brackets, such as `(and 1 more surah)` or `(and 2 more juz)`. When only surahs or only juz are wrong, only those are named.
+- The text is for the founder to read: show it as it is, and do not take it apart. The panel has both page lists and `pdf.page_count` if it needs the numbers.
+
+A start on the last page itself is accepted. `failed` is recorded as usual. **A page count that cannot be read does not refuse `passed`** (the founder, 1 January 2027: allow it with a warning): with `pdf.page_count: null` the panel warns and the reviewer checks the start pages by hand. This check is made only by this route: publish does not repeat it.
 
 **When the PDF is read.** A `passed` review reads the PDF **before** saving, to check the start pages, so a slow file can delay that change. This is the one exception to the rule under `GET /v1/admin/mushafs`: every other change (a save, a `failed` review, publish, hide or withdraw) is saved first, and the PDF is read only for the answer.
 

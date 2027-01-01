@@ -354,9 +354,17 @@ def _pdf_pages(mushaf_id: str) -> tuple[str, int | None]:
     return name, files.page_count(name, size, note_if_no_answer=True)
 
 
-def _last_start(row: Any) -> int:
-    """The furthest page that a sorah or a juz starts on."""
-    return max(page for field in PAGE_LISTS for page in json.loads(row[field]).values())
+def _past_the_end(row: Any, pages: int) -> str:
+    """The first sorah and the first juz that start after page `pages`, and how many more do. "" when none."""
+    found = []
+    for field, one, many in (("sorah_to_page_numbers", "surah", "surahs"), ("juz_to_page_numbers", "juz", "juz")):
+        starts = json.loads(row[field])
+        past = [(number, starts[key]) for number, key in enumerate(PAGE_LISTS[field], 1) if starts[key] > pages]
+        if past:
+            (number, page), more = past[0], len(past) - 1
+            others = f" (and {more} more {one if more == 1 else many})" if more else ""
+            found.append(f"{one} {number} starts on page {page}{others}")
+    return "; ".join(found)
 
 
 def _as_recorded(row: Any) -> dict[str, Any]:
@@ -391,7 +399,7 @@ def _record(db: Database, action: str, before: Any, after: Any, **more: Any) -> 
 def _page_warnings(pages: int | None, row: Any) -> list[str]:
     if pages is None:
         return ["page_count_unknown"]
-    return ["start_page_past_end"] if _last_start(row) > pages else []
+    return ["start_page_past_end"] if _past_the_end(row, pages) else []
 
 
 @admin.put("/mushafs/{id}", responses={201: {"model": Copy}})
@@ -471,8 +479,8 @@ def review_mushaf(id: str, review: NewReview) -> Copy:
             if row["pdf_file"] != pdf_file:  # deleted and saved again under this id since it was read
                 raise HTTPException(409, CHANGED_MEANWHILE)
             # Without a count the reviewer's result stands: the panel warns and asks for a check by hand.
-            if pages is not None and _last_start(row) > pages:
-                raise HTTPException(409, f"A start page is past the end of the PDF, which has {pages} pages")
+            if pages is not None and (wrong := _past_the_end(row, pages)):
+                raise HTTPException(409, f"A start page is past the end of the PDF, which has {pages} pages: {wrong}")
         values = {"review_result": review.result, "review_date": review.date, "review_note": review.note}
         if state == "published" and review.result == "failed":  # an imported copy, in its first review
             values["hidden"] = True

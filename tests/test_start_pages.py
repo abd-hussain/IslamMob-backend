@@ -26,13 +26,13 @@ def test_a_start_on_the_last_page_passes(admin: TestClient) -> None:
     assert review(admin, "abc").json()["state"] == "checked"
 
 
-@pytest.mark.parametrize("last_start", [{"sorah": 3}, {"juz": 3}])
-def test_a_start_past_the_end_cannot_pass(admin: TestClient, last_start: dict) -> None:
+@pytest.mark.parametrize(("last_start", "named"), [({"sorah": 3}, "surah 114"), ({"juz": 3}, "juz 30")])
+def test_a_start_past_the_end_cannot_pass(admin: TestClient, last_start: dict, named: str) -> None:
     assert save(admin, "abc", two_page_copy(admin, **last_start)).status_code == 201
     before = copy_of(admin, "abc")
 
     refused = review(admin, "abc")
-    assert (refused.status_code, refused.json()["detail"]) == (409, PAST_THE_END)
+    assert (refused.status_code, refused.json()["detail"]) == (409, f"{PAST_THE_END}: {named} starts on page 3")
     assert copy_of(admin, "abc") == before  # nothing was saved: still a draft with the same revision
     assert publish(admin, "abc").status_code == 409
 
@@ -40,6 +40,24 @@ def test_a_start_past_the_end_cannot_pass(admin: TestClient, last_start: dict) -
     # Corrected, it passes.
     assert save(admin, "abc", two_page_copy(admin)).status_code == 200
     assert review(admin, "abc").json()["state"] == "checked"
+
+
+@pytest.mark.parametrize(
+    ("surahs", "juz", "wrong"),
+    [
+        (1, 1, "surah 114 starts on page 3; juz 30 starts on page 3"),
+        (2, 2, "surah 113 starts on page 3 (and 1 more surah); juz 29 starts on page 3 (and 1 more juz)"),
+        (5, 3, "surah 110 starts on page 3 (and 4 more surahs); juz 28 starts on page 3 (and 2 more juz)"),
+    ],
+)
+def test_the_refusal_names_the_first_wrong_surah_and_juz(admin: TestClient, surahs: int, juz: int, wrong: str) -> None:
+    content = two_page_copy(admin)
+    for number in range(115 - surahs, 115):
+        content["sorah_to_page_numbers"][f"quranSorahName{number}"] = 3
+    for number in range(31 - juz, 31):
+        content["juz_to_page_numbers"][str(number)] = 3
+    assert save(admin, "abc", content).status_code == 201
+    assert review(admin, "abc").json()["detail"] == f"{PAST_THE_END}: {wrong}"
 
 
 def test_an_imported_copy_with_a_bad_start_page_can_only_fail(admin: TestClient, client: TestClient) -> None:
