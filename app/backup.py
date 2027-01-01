@@ -266,6 +266,23 @@ def _hijri_undone(now: Data, saved: Data) -> list[str]:
     ]
 
 
+def _authorities_undone(now: Data, saved: Data) -> list[str]:
+    """Hijri authorities added, renamed or removed since the backup."""
+    if "hijri_authorities" not in now:  # a new database, or one from before the table
+        return []
+
+    def names(data: Data) -> dict[tuple[str, str], tuple[str, str]]:
+        rows = data.get("hijri_authorities", [])
+        return {(row["country"], row["id"]): (row["name_ar"], row["name_en"]) for row in rows}
+
+    today, then = names(now), names(saved)
+    return [
+        f"{country}/{authority}"
+        for country, authority in sorted(today.keys() | then.keys())
+        if today.get((country, authority)) != then.get((country, authority))
+    ]
+
+
 def _files_on_server() -> set[str]:
     if not settings.files_path.is_dir():
         return set()
@@ -313,7 +330,7 @@ def _replace_rows(db: Database, migrations: list[str], data: Data) -> None:
     for table in reversed((*SAVED, *NOT_SAVED, "schema_migrations")):
         db.execute(f"DROP TABLE IF EXISTS {table}")
     run_migrations(db, only=migrations)  # the tables as they were when the backup was made
-    # Migrations can insert rows (007). The backup includes edits and deletions of those rows.
+    # Migrations can insert rows (007, 008). The backup includes edits and deletions of those rows.
     tables = _tables(db)
     for table in reversed(SAVED):
         if table in tables:
@@ -370,6 +387,11 @@ def restore(source: str) -> int:
             print(
                 "WARNING: the riwayah of these Quran copies changed since this backup, and the restore would undo "
                 f"that: {', '.join(labels)}"
+            )
+        if authorities := _authorities_undone(now, data):
+            print(
+                "WARNING: these Hijri authorities are not as they were in this backup, and the restore would undo "
+                f"that: {', '.join(authorities)}"
             )
         if months := _hijri_undone(now, data):
             print(

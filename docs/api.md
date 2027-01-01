@@ -353,7 +353,7 @@ The names and dates below are made up, to show the shape. They are not announcem
 | `month` | The Hijri year and month, such as `1448-09` |
 | `starts_on` | The Gregorian day that is the 1st of that month, `YYYY-MM-DD` |
 
-- A new database includes [17 authorities in 15 countries](../drafts/hijri-authority-names.md), each with both names and `months: []`. Only Iraq and Lebanon have two authorities each. A name alone does not announce a date.
+- A new database includes [20 authorities in 18 countries](../drafts/hijri-authority-names.md), each with both names and `months: []`. Only Iraq and Lebanon have two authorities each. A name alone does not announce a date.
 - Countries without authorities are absent. If all authorities are removed the answer is `{"countries": []}`. When no announcement applies, show the calculated Umm al-Qura date with its label (section 7, "The Hijri date").
 - Countries are ordered by `country`, authorities by `id`, months from the oldest to the newest. **The order says nothing about which authority to show first.**
 - A correction or a removal by the founder shows here at once. The answer carries `Cache-Control: no-store`.
@@ -755,9 +755,9 @@ Errors: 401.
 
 The panel reads `GET /v1/hijri` and uses the returned IDs. The founder enters each month once an authority has announced it. The server never supplies a date on its own.
 
-Use the Islamic Reviewer's [Arabic and English names and panel IDs](../drafts/hijri-authority-names.md). Migration `007` adds the 17 complete pairs once, only in countries with no saved authorities. It leaves existing countries, IDs, names and months untouched. The server never renames a saved authority by itself: every name saved before `007` was entered by a signed-in admin. To correct one, save it again with `PUT` below (the panel's "Change names"), under the same ID, and its months stay. Restoring a backup made after this migration preserves edits and removals. Earlier backups receive the migration after their rows are restored.
+Use the Islamic Reviewer's [Arabic and English names and panel IDs](../drafts/hijri-authority-names.md). Migrations `007` (17 pairs) and `008` (Bahrain, Sudan and Mauritania) each add their pairs once, only in countries with no saved authority. They leave existing countries, IDs, names and months untouched. The server never renames a saved authority by itself: a name in a country these migrations skipped was entered by a signed-in admin. To correct one, save it again with `PUT` below (the panel's "Change names"), under the same ID, and its months stay. Restoring a backup preserves the edits and removals made up to that backup. A backup made before one of these migrations receives it after its rows are restored. Before it replaces anything, the restore names the authorities and the months that would change.
 
-The [list of calendars by country](hijri-calendars.md) records sources and certainty. It names the 17 authorities as the names table linked above does. Leave out the following entries.
+The [list of calendars by country](hijri-calendars.md) records sources and certainty. It names the 20 authorities as the names table linked above does. Leave out the following entries.
 - Saudi Arabia's «Umm al-Qura» row. It is the calculated calendar inside the app, and as an authority its date would be labelled «حسب إعلان بلدك».
 - The five left out until confirmed (note 1 at the end of the list): Sanaa, Kurdistan Region, Libya's second fatwa committee, Djibouti, Comoros.
 
@@ -775,7 +775,7 @@ Adds an authority to a country (201), or changes its names (200). Its months sta
 
 Both names are required: 1 to 100 characters, with at least one letter. Spaces, punctuation or invisible direction marks alone are not a name, so every authority in `GET /v1/hijri` has two names to show. They are saved and served exactly as sent. Any other field is a 422.
 
-**Where one of the two names isn't confirmed yet, don't add that authority, and never type a stand-in.** On 30 December 2026 the founder chose the Islamic Reviewer's plain English translations for Bahrain, Sudan and Mauritania. Their exact words are not in the names table yet, so the server does not add these three.
+**Where one of the two names isn't confirmed yet, don't add that authority, and never type a stand-in.** For Bahrain, Sudan and Mauritania, the English names are the plain translations the founder chose on 30 December 2026.
 
 The answer:
 

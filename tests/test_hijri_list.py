@@ -12,9 +12,9 @@ from urllib.parse import unquote
 PROJECT = Path(__file__).parent.parent
 SAVED = PROJECT / "drafts" / "hijri-calendars.md"
 SHARED = PROJECT / "docs" / "drafts" / "hijri-calendars.md"
-# The text between the first two "---" lines is the reviewer's own, with the authority names of note 5. Notes after
-# it may change.
-FINGERPRINT = "477ecead76ec70b79a1167d1a093ef89bf582db283de8ec984f0483f2f6c35b5"
+# The text between the first two "---" lines is the reviewer's own, with the authority names of notes 5 and 6. Notes
+# after it may change.
+FINGERPRINT = "e022321555d0fc10c52f7b5d0afa904dbd0b074a70dc49cd4cf42728b1f52a4c"
 
 
 def original() -> str:
