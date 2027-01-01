@@ -5,9 +5,9 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
-from app import clock
+from app import clock, history
 from app.auth import require_admin
-from app.db import connect
+from app.db import Database, connect
 
 Platform = Literal["ios", "android"]
 # Three single digits, because version 2.1.0 compares versions without the dots. So they also sort as text.
@@ -55,6 +55,18 @@ class NewSettings(BaseModel):
         return self
 
 
+def _as_recorded(db: Database, platform: Platform) -> dict[str, str | bool] | None:
+    """The platform's values, as the history keeps them."""
+    row = db.one(
+        "SELECT latest_version, min_supported_version, corrects_prayer_times FROM app_settings "
+        "WHERE platform = :platform",
+        platform=platform,
+    )
+    if not row:
+        return None
+    return {**dict(row), "corrects_prayer_times": bool(row["corrects_prayer_times"])}
+
+
 @public.get("/app-settings/{platform}")
 def app_settings(platform: Platform) -> PublicSettings:
     with connect() as db:
@@ -91,6 +103,8 @@ def save_app_settings(platform: Platform, new: NewSettings) -> SavedSettings:
     # A higher minimum forces people to update, so it must be repeated on purpose.
     confirmed = new.confirm_min_supported_version == new.min_supported_version
     with connect() as db:
+        history.hold(db)
+        before = _as_recorded(db, platform)
         if confirmed:
             db.execute(
                 "INSERT INTO app_settings "
@@ -111,6 +125,8 @@ def save_app_settings(platform: Platform, new: NewSettings) -> SavedSettings:
             ).rowcount
             if not changed:
                 raise HTTPException(409, "Confirm the higher minimum version: everyone below it must update")
+        if changes := history.differences(before, _as_recorded(db, platform)):
+            history.write(db, "app_settings", "saved", platform=platform, changes=changes)
     return SavedSettings(
         platform=platform,
         latest_version=new.latest_version,

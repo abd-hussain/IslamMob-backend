@@ -93,6 +93,18 @@ def rows() -> dict[str, list]:
         }
 
 
+def assert_restored(expected: dict[str, list], held: dict[str, list] | None = None) -> None:
+    """The data is `expected`. The history is the one of `held` (or of `expected`), whole, and one entry more."""
+    found, held = rows(), held or expected
+    data = [table for table in found if table not in backup.HISTORY]
+    assert {table: found[table] for table in data} == {table: expected[table] for table in data}
+    assert all(row in found["history"] for row in held["history"])
+    [added] = [row for row in found["history"] if row not in held["history"]]
+    assert json.loads(added["entry"])["action"] == "restored"
+    [then], [now] = held["history_state"], found["history_state"]
+    assert now == {**then, "last_id": then["last_id"] + 1}
+
+
 def contents(folder: Path) -> dict[str, bytes]:
     return {path.name: path.read_bytes() for path in folder.iterdir()} if folder.is_dir() else {}
 
@@ -154,7 +166,8 @@ def test_save_delete_restore_compare(
     nobody_is_asked(monkeypatch)  # there is nothing to overwrite
     assert backup.restore(str(saved)) == 0
 
-    assert state() == before
+    assert_restored(before[0])
+    assert contents(settings.files_path) == before[1]
     assert answers(client) == told
     assert filled.get("/v1/admin/mushafs").status_code == 401  # signed out
     assert client.post("/v1/admin/login", json={"email": EMAIL, "password": PASSWORD}).status_code == 200
@@ -260,17 +273,20 @@ def test_the_real_commands(database: str, filled: TestClient, tmp_path: Path) ->
     delete_everything()
     restored = run("restore", f"my backups/{saved.name}")
     assert restored.returncode == 0, restored.stdout + restored.stderr
-    assert state() == before
+    assert_restored(before[0])
+    assert contents(settings.files_path) == before[1]
 
     # Now there is data: without the words, nothing happens.
+    once = state()
     for typed in ("", "yes\n"):
         refused = run("restore", str(saved), typed=typed)
         assert refused.returncode == 1 and "Nothing was restored." in refused.stdout
         assert "Traceback" not in refused.stderr
-    assert state() == before
+    assert state() == once
     confirmed = run("restore", str(saved), typed=f"{phrase()}\n")
     assert confirmed.returncode == 0, confirmed.stdout + confirmed.stderr
-    assert state() == before
+    assert_restored(before[0], held=once[0])
+    assert contents(settings.files_path) == before[1]
 
     default = run("backup")
     assert default.returncode == 0, default.stdout + default.stderr
@@ -306,7 +322,8 @@ def test_restore_after_the_whole_database_is_gone(
     monkeypatch.setattr(settings, "database_url", new_database)
     nobody_is_asked(monkeypatch)
     assert backup.restore(str(saved)) == 0  # development makes the database itself
-    assert state() == before
+    assert_restored(before[0])
+    assert contents(settings.files_path) == before[1]
 
 
 def test_the_readme_steps_for_a_backup_older_than_a_withdrawal(
@@ -364,7 +381,7 @@ def test_existing_data_is_replaced_only_after_the_words(
 
     answer_with(monkeypatch, phrase())
     assert backup.restore(str(saved)) == 0
-    assert rows() == before[0]
+    assert_restored(before[0], held=changed[0])  # the change made since is still in the history
     assert contents(settings.files_path) == changed[1]  # no file is deleted
     assert client.get(f"/v1/files/{later}").status_code == 404  # and the later one is not served
 
@@ -380,7 +397,8 @@ def test_a_damaged_file_on_the_server_is_repaired(
 
     answer_with(monkeypatch, phrase())
     assert backup.restore(str(saved)) == 0
-    assert state() == before
+    assert_restored(before[0])
+    assert contents(settings.files_path) == before[1]
 
 
 def edit_data(saved: Path, change: Callable[[dict], None]) -> None:

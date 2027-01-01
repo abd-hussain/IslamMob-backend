@@ -12,7 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from app import clock
+from app import clock, history
 from app.auth import require_admin
 from app.db import Database, connect
 
@@ -138,10 +138,46 @@ def _saved_months(db: Database, country: str, authority: str) -> dict[str, date]
     return {row["month"]: date.fromisoformat(row["starts_on"]) for row in rows}
 
 
+def _names_of(db: Database, country: str, authority: str) -> dict[str, str] | None:
+    row = db.one(
+        "SELECT name_ar, name_en FROM hijri_authorities WHERE country = :country AND id = :id",
+        country=country,
+        id=authority,
+    )
+    return dict(row) if row else None
+
+
+def _record_authority(
+    db: Database, action: str, country: str, authority: str,
+    before: dict[str, str] | None, after: dict[str, str] | None,
+) -> None:
+    if changes := history.differences(before, after):
+        names = after or before
+        history.write(db, "hijri_authority", action, country=country, authority=authority, changes=changes, **names)
+
+
+def _record_month(
+    db: Database, action: str, country: str, authority: str, month: str, old: str | None, new: str | None
+) -> None:
+    if old != new:
+        history.write(
+            db,
+            "hijri_month",
+            action,
+            country=country,
+            authority=authority,
+            month=month,
+            changes=[{"field": "starts_on", "old": old, "new": new}],
+            **_names_of(db, country, authority),
+        )
+
+
 @admin.put("/{country}/{authority}", responses={201: {"model": SavedAuthority}})
 def save_authority(country: Country, authority: Authority, new: Names, response: Response) -> SavedAuthority:
     values = {"country": country, "id": authority, "name_ar": new.name_ar, "name_en": new.name_en}
     with connect() as db:
+        history.hold(db)
+        before = _names_of(db, country, authority)
         created = db.execute(
             "INSERT INTO hijri_authorities (country, id, name_ar, name_en) VALUES (:country, :id, :name_ar, :name_en) "
             "ON CONFLICT (country, id) DO NOTHING",
@@ -155,18 +191,23 @@ def save_authority(country: Country, authority: Authority, new: Names, response:
                 "WHERE country = :country AND id = :id",
                 **values,
             )
+        after = {"name_ar": new.name_ar, "name_en": new.name_en}
+        _record_authority(db, "added" if created else "renamed", country, authority, before, after)
     return SavedAuthority(**values)
 
 
 @admin.delete("/{country}/{authority}", status_code=204, response_class=Response)
 def delete_authority(country: Country, authority: Authority) -> None:
     with connect() as db:
+        history.hold(db)
         _hold(db, country, authority)
         if _saved_months(db, country, authority):
             raise HTTPException(409, "This authority has months: remove them first")
+        before = _names_of(db, country, authority)
         db.execute(
             "DELETE FROM hijri_authorities WHERE country = :country AND id = :id", country=country, id=authority
         )
+        _record_authority(db, "removed", country, authority, before, None)
 
 
 def calculated_start(year: int, month: int) -> date:
@@ -207,6 +248,7 @@ def save_month(country: Country, authority: Authority, month: Month, new: NewMon
     day = _day_of(new.starts_on, month)
     before, after = _months_beside(month)
     with connect() as db:
+        history.hold(db)
         _hold(db, country, authority)
         saved = _saved_months(db, country, authority)
         if before in saved and (day - saved[before]).days not in MONTH_LENGTHS:
@@ -222,12 +264,16 @@ def save_month(country: Country, authority: Authority, month: Month, new: NewMon
         )
         if month not in saved:
             response.status_code = 201
+        old = saved[month].isoformat() if month in saved else None
+        _record_month(db, "corrected" if old else "entered", country, authority, month, old, new.starts_on)
     return SavedMonth(**values)
 
 
 @admin.delete("/{country}/{authority}/months/{month}", status_code=204, response_class=Response)
 def delete_month(country: Country, authority: Authority, month: Month) -> None:
     with connect() as db:
+        history.hold(db)
+        saved = _saved_months(db, country, authority)
         deleted = db.execute(
             "DELETE FROM hijri_months WHERE country = :country AND authority = :authority AND month = :month",
             country=country,
@@ -236,3 +282,4 @@ def delete_month(country: Country, authority: Authority, month: Month) -> None:
         ).rowcount
         if not deleted:
             raise HTTPException(404, "Nothing is saved for this month")
+        _record_month(db, "removed", country, authority, month, saved[month].isoformat(), None)

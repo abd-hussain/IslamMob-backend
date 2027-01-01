@@ -32,6 +32,7 @@ The contract between the server, the phone app, the admin panel and the website.
 | `DELETE /v1/admin/hijri/{country}/{authority}` | Panel | Built |
 | `PUT /v1/admin/hijri/{country}/{authority}/months/{month}` | Panel | Built |
 | `DELETE /v1/admin/hijri/{country}/{authority}/months/{month}` | Panel | Built |
+| `GET /v1/admin/history` | Panel | Built |
 
 The commands `./scripts.sh start`, `create-admin`, `import` and `compare` are built (the last two: section 8).
 
@@ -561,7 +562,7 @@ Records the result of the Islamic Reviewer's check of the whole copy: id, texts,
 Decided by the founder: the founder records the reviewer's result in the panel. Without a `passed` result the copy cannot be published.
 
 ```json
-{"revision": 1, "result": "passed", "date": "2026-12-28", "note": ""}
+{"revision": 1, "result": "passed", "date": "2026-12-28", "note": "", "no_page_missing_or_repeated": true}
 ```
 
 | Field | Rule |
@@ -569,7 +570,8 @@ Decided by the founder: the founder records the reviewer's result in the panel. 
 | `revision` | Required. Whole number: the revision the reviewer's result belongs to |
 | `result` | Required. `passed` or `failed` |
 | `date` | Required. The day of the check, `YYYY-MM-DD`, not after tomorrow (UTC) |
-| `note` | Optional (`""`). At most 500 characters, without people's names |
+| `note` | Optional (`""`). At most 500 characters, without people's names. The history keeps it for good |
+| `no_page_missing_or_repeated` | Optional. `true` or `false`: the panel's tick "No page of the Quran is missing or repeated". Only the history keeps it. Left out or `null`: recorded as not sent. It changes no rule |
 
 - The copy object keeps `review` with `result`, `date` and `note`. On a copy never published, any change except `position` removes it.
 - **Only `passed` makes a copy checked.** `failed` leaves a `draft`, turns a `checked` copy back into `draft`, and stops a `hidden` copy from being published again.
@@ -854,6 +856,110 @@ DELETE /v1/admin/hijri/IQ/example_a/months/1448-09   ->   204
 
 Errors: 401, 404 nothing saved for this month, 422.
 
+### History
+
+Every change **saved through the admin panel** from now on is kept, one entry for each: app settings, Quran copies, Hijri months and authorities. A restore from a backup adds one too. A request that is refused, or that changes no field, adds none. A review is always recorded, also when it repeats the last one.
+
+Not kept: who made the change or from which address; uploads and sign-ins; changes made by hand in Firebase; `./scripts.sh import`; and anything saved before the history started (`started_at`).
+
+**History is read-only.** No route adds, edits or removes an entry, and there is no undo route: to use an old version or date again, the panel sends the normal `PUT`, with its normal confirmation and rules.
+
+**A restore keeps the history.** The entries the server holds and those in the backup are kept together, and "Restored from backup" is added. One limit: a restore into a **new** database (README.md, "When the backup is older than a withdrawal") has only the backup's entries. Those made after the backup stay in the old database.
+
+### `GET /v1/admin/history`
+
+No body. Newest first, in pages.
+
+| Query | Rule |
+|---|---|
+| `limit` | Optional. 1 to 100 entries, 50 if left out |
+| `before` | Optional. For "Show older changes": the `older` of the page before |
+
+```text
+GET /v1/admin/history
+GET /v1/admin/history?before=41
+```
+
+The values below are made up.
+
+```json
+{
+  "started_at": "2027-01-02T09:00:00Z",
+  "older": null,
+  "entries": [
+    {
+      "id": 4, "at": "2027-01-05T10:00:00Z", "kind": "restore", "action": "restored",
+      "platform": null, "mushaf": null, "country": null, "authority": null, "month": null, "name_ar": null, "name_en": null,
+      "changes": [], "review": null,
+      "restore": {
+        "backup_made_at": "2027-01-04T20:00:00Z",
+        "mushafs": [{"id": "example_mushaf", "name": "Example Mushaf", "riwayah": "رواية حفص عن عاصم", "old": "hidden", "new": "published"}],
+        "hijri_months": [{"country": "IQ", "authority": "example_a", "month": "1448-09", "old": "2027-02-08", "new": null}]
+      },
+      "current": null
+    },
+    {
+      "id": 3, "at": "2027-01-04T12:00:00Z", "kind": "mushaf", "action": "reviewed",
+      "platform": null,
+      "mushaf": {"id": "example_mushaf", "name": "Example Mushaf", "riwayah": "رواية حفص عن عاصم"},
+      "country": null, "authority": null, "month": null, "name_ar": null, "name_en": null,
+      "changes": [
+        {"field": "state", "old": "draft", "new": "checked"},
+        {"field": "review_result", "old": null, "new": "passed"},
+        {"field": "review_date", "old": null, "new": "2027-01-04"},
+        {"field": "review_note", "old": null, "new": ""}
+      ],
+      "review": {"result": "passed", "date": "2027-01-04", "note": "", "warnings": ["page_count_unknown"], "no_page_missing_or_repeated": true},
+      "restore": null,
+      "current": null
+    },
+    {
+      "id": 2, "at": "2027-01-03T08:00:00Z", "kind": "hijri_month", "action": "corrected",
+      "platform": null, "mushaf": null,
+      "country": "IQ", "authority": "example_a", "month": "1448-09", "name_ar": "جهة للمثال", "name_en": "Example authority",
+      "changes": [{"field": "starts_on", "old": "2027-02-09", "new": "2027-02-08"}],
+      "review": null, "restore": null,
+      "current": {"authority_exists": true, "starts_on": "2027-02-08"}
+    },
+    {
+      "id": 1, "at": "2027-01-02T09:30:00Z", "kind": "app_settings", "action": "saved",
+      "platform": "ios", "mushaf": null, "country": null, "authority": null, "month": null, "name_ar": null, "name_en": null,
+      "changes": [{"field": "latest_version", "old": "2.1.0", "new": "3.0.0"}],
+      "review": null, "restore": null,
+      "current": {"latest_version": "3.0.0", "min_supported_version": "2.1.0", "corrects_prayer_times": false}
+    }
+  ]
+}
+```
+
+- `started_at`: when the history started. `at`: when the change was saved (UTC).
+- `older`: send it as `before` to get the entries before these; `null` when there are none.
+- `id` is only for the order and for `older`. A restore can number entries again, so don't save it.
+- Every entry has every key above; what does not apply is `null`, and `changes` can be empty.
+- `changes` holds only the fields that changed. `old` is `null` for something new, `new` is `null` for something removed.
+- `name_ar` and `name_en` are the authority's names at that moment; `mushaf` is the copy's `id`, `name` and `riwayah` at that moment (for `deleted`, as they were before it).
+
+| `kind` | `action` | `changes[].field` |
+|---|---|---|
+| `app_settings` | `saved` | `latest_version`, `min_supported_version`, `corrects_prayer_times`. With `platform` |
+| `mushaf` | `added`, `edited`, `reviewed`, `published`, `hidden`, `moved` (only the position), `withdrawn`, `replacement_changed`, `deleted` | `name`, `description`, `language`, `riwayah`, `preview_file`, `pdf_file`, `position`, `state`, `review_result`, `review_date`, `review_note`, `replaced_by`, `replacement_coming`, and one for each start page, such as `sorah_to_page_numbers.quranSorahName2` or `juz_to_page_numbers.2` |
+| `hijri_month` | `entered`, `corrected`, `removed` | `starts_on`. With `country`, `authority`, `month` |
+| `hijri_authority` | `added`, `renamed`, `removed` | `name_ar`, `name_en`. With `country`, `authority` |
+| `restore` | `restored` | none: see `restore` |
+
+**`review`** (only for `reviewed`) is what was recorded, with:
+- `warnings`: what the server found about the start pages. `page_count_unknown` (the PDF's pages could not be counted) or `start_page_past_end` (possible only with `failed`). `[]`: none. `null`: not determined, only if the server stopped right after saving a `failed` review.
+- `no_page_missing_or_repeated`: the tick as sent, `null` if the panel sent none.
+
+**`restore`** (only for `restored`): `backup_made_at`; `mushafs`, every copy whose state the restore changed, from `old` to `new`, `null` meaning the server did not have it; `hijri_months`, every date it changed, the same way. The panel shows both lists in full: this is how a copy that is shown again does not go unnoticed. Into a new database everything in the backup appears as new.
+
+**`current`: can an old value be used again?** It is what is saved **now**, not at the time of the entry.
+- `app_settings`: the platform's three values, or `null` if it has none. Send the normal `PUT` with these three, with the old value put in the place of the one to use again. A higher minimum still needs `confirm_min_supported_version`, and a minimum above the latest is still refused.
+- `hijri_month`: `authority_exists` and `starts_on` (`null`: nothing saved for the month). With `authority_exists: false`, don't offer it (the normal `PUT` answers 404). The normal month rules still apply.
+- Every other kind: `null`.
+
+Errors: 401, 422 a `limit` or `before` outside the rules.
+
 ## 6. Data on the server
 
 | Table | Columns |
@@ -868,6 +974,8 @@ Errors: 401, 404 nothing saved for this month, 422.
 | `login_failures` | `id`, `tried_at` (wrong sign-in tries: only when, nothing about who) |
 | `referral_codes` | `code` (key), `owner_hash` (SHA-256 made from the owner's random key), `installs`, `created_at` |
 | `referred_installs` | `install_hash` (SHA-256 made from a counted install's random key), `counted_at`. No code: who invited it is not kept |
+| `history` | `id` (key), `uid` (random, tells entries apart in a restore), `happened_at`, `entry` (the change, as JSON: nothing about who made it) |
+| `history_state` | `id` (one row), `started_at`, `last_id` |
 
 The tables are made by the files in `migrations/`, which `start` and `create-admin` run.
 
