@@ -153,7 +153,7 @@ def create_database_if_missing() -> None:
         with connect():
             return
     except psycopg.OperationalError as error:
-        if settings.environment != "development":
+        if settings.on_host:
             raise
         name = conninfo_to_dict(url).get("dbname")
         maintenance = make_conninfo(url, dbname="postgres")

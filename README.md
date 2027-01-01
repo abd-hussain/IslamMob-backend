@@ -97,7 +97,7 @@ To try the admin panel on made-up data, without PostgreSQL, run `bash scripts.sh
 
 ## On a host
 
-`Dockerfile` is the production server in one image; the check on GitHub builds it, starts it once and publishes nothing. The settings it needs, and the comparison of hosts: `docs/hosting.md`.
+Keep using the Mac. [Fly.io for testers](docs/fly.md) is conditional on verifying zero cost for a new account, including PostgreSQL and storage. The [container guide](docs/hosting.md) covers the shared image. GitHub checks it without publishing.
 
 ## Development and production
 

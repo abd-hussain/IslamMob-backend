@@ -17,7 +17,7 @@ allow_more_open_files()
 
 # The /docs pages help while building. In production they would only help a stranger look around, and /docs
 # loads its script from another company's server into a page where the admin's token is typed.
-NO_DOCS = {"docs_url": None, "redoc_url": None, "openapi_url": None} if settings.environment == "production" else {}
+NO_DOCS = {"docs_url": None, "redoc_url": None, "openapi_url": None} if settings.on_host else {}
 
 # No redirect for a last slash: its address is built from what the caller sent, and behind a proxy it can
 # lead to plain http.

@@ -1,6 +1,6 @@
 # Moving the server to a host
 
-29 December 2026. Nothing is bought and no account is opened. The image below has **not been built or run yet**: this Mac could not do it here. GitHub builds and starts it on the first push to `dev` or pull request.
+**1 January 2027. Keep using the Mac.** The founder corrected the hosting plan on 30 December. There is no existing DigitalOcean hosting to reuse. See [Fly.io for testers](fly.md) for the zero-cost condition and development settings. The comparison at the end is historical. GitHub builds and starts the image on pushes to `dev` and pull requests.
 
 ## The container image
 
@@ -11,7 +11,7 @@ On every start it:
 2. Runs the database changes that have not run yet: all together or not at all, and one server at a time.
 3. Serves on port `PORT` (8000 if not set), without a request log. If anything is wrong it stops and says what.
 
-### Settings the host gives it
+### Production settings
 
 Set them as environment variables in the host's settings, never in the repository.
 
@@ -52,15 +52,15 @@ Then follow `docs/api.md`, section 8, step 5 (reviews and withdrawals). Then tes
 
 - **A database change only adds.** It never removes or renames, so the image before still works and going back means starting it again.
 - **Moving to another host:** copy the database (`pg_dump`) and `/data/files`, start the same image there, then point the address to it.
-- **Backups:** the backup and restore commands are built in their own step. Try them inside this image before production (it has no PostgreSQL tools).
+- **Backups.** The image includes `python -m app.manage backup` and `python -m app.manage restore <folder>`. They use the database driver directly. Follow the [restore precautions](../README.md#backup-and-restore) and test recovery off the host.
 
 ## An address of our own (needed with every host)
 
 The server's address is built into each published app. If it is the host's address (such as `….onrender.com`), leaving that host breaks those apps' connection. **Buy a domain name (about $10 to $15 a year) before the first release that uses the server.**
 
-## DigitalOcean
+## Historical comparison from 29 December 2026
 
-**The founder's decision (29 December 2026): use the DigitalOcean hosting we already have.** The comparison below was written before it. Which DigitalOcean product and size that is, we don't know yet, and it matters:
+### DigitalOcean
 
 - **A Droplet** (a rented computer) keeps the Quran files on its disk and runs this image. PostgreSQL on the same Droplet allows 100 connections by default.
 - **A Managed Database** allows few connections on the small plans. From memory, **not checked**: about 22 with 1 GB of memory, 47 with 2 GB, 97 with 4 GB. The server's default of 10 stays under all of them, also when an update briefly runs the old and the new server side by side.
@@ -68,7 +68,7 @@ The server's address is built into each published app. If it is the host's addre
 
 The server runs as one process, so a faster processor core helps far more than more cores. Measure there before counting on a number: `docs/load.md`.
 
-## Which host
+### Other hosts
 
 **Prices and limits are from memory, not checked today. Confirm them on the host's price page before buying.** Distances are rough estimates, not measured. Whether each host accepts your card and country is **not verified**.
 
@@ -87,7 +87,7 @@ The server runs as one process, so a faster processor core helps far more than m
 
 **Traffic matters more.** If one Quran copy is 100 MB (the real sizes are not known yet), 100 GB is about 1,000 downloads in a month. 10,000 downloads would cost about $135 to $270 extra on Render, about $100 on AWS and nothing on Hetzner.
 
-### Recommendation: A, Render in Frankfurt
+### Earlier recommendation, superseded on 30 December
 
 Nobody on the team watches a server day and night, and the developer agents can't sign in to one. With Render there is no system to patch, and HTTPS and database backups come with it. It costs about $100 a year more than Hetzner.
 

@@ -31,7 +31,7 @@ class Guards:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 headers["X-Content-Type-Options"] = "nosniff"  # an answer is only what its type says
-                if settings.environment == "production":
+                if settings.on_host:
                     headers["Strict-Transport-Security"] = HTTPS_ONLY
                 if scope["path"].startswith(NEVER_STORED):
                     headers["Cache-Control"] = "no-store"

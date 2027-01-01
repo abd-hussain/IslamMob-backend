@@ -71,6 +71,8 @@ jobs:
           docker exec server python -m app.serve --check
           docker exec server sh -c 'test "$(id -u)" = 10001 && test ! -e .env && test ! -e tests'
           docker exec server qpdf --version
+      - name: Verify a backup inside the running image
+        run: docker exec server python -m app.manage backup
       - name: What the server said
         if: always()
         run: docker logs server

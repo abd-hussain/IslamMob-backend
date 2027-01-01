@@ -7,7 +7,7 @@
 | Was | Now |
 |---|---|
 | **High.** A stranger's 5 wrong passwords blocked the founder's sign-in, again every 15 minutes | 5 per address, 50 for all together. The address is held in memory only. Only two passwords are checked at once, so the higher total cannot use up the memory |
-| **Medium.** `/docs` and the list of routes would be open in production, and `/docs` loads another company's script | Development only |
+| **Medium.** `/docs` and the list of routes would be open in production, and `/docs` loads another company's script | Local development only. The [tester template](fly.md) disables them too |
 | **Low.** An added last `/` redirected to whatever host name the caller sent, as `http` behind a proxy | 404, no redirect |
 | **Low.** No security headers; the server said which program it runs | `nosniff` always, `Strict-Transport-Security` in production, no `Server` header |
 | **Low.** Only `.env` was kept out of git | Every `.env.*` too, except the example |
