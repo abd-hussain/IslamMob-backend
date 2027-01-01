@@ -1,17 +1,18 @@
 """The files that replace Firebase Storage: Mushaf PDFs and their preview images.
 
 A file is named after its SHA-256, so it never changes under its name and the same file is kept once.
-The content is in the folder ISLAMMOB_FILES_DIR, the list of files in the table `files`.
+The content is in the folder ISLAMMOB_FILES_DIR or in Cloudflare R2 (app/storage.py), the list of files in the
+table `files`.
 """
 
 import hashlib
+import logging
 import os
 import re
 import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor, wait
 from functools import lru_cache
 from pathlib import Path
@@ -24,7 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 from starlette.types import Receive, Scope, Send
 
-from app import clock
+from app import clock, storage
 from app.auth import require_admin
 from app.db import connect
 from app.settings import settings
@@ -39,8 +40,8 @@ TYPES = {
 NAME = re.compile(r"[0-9a-f]{64}\.(pdf|jpg|png|webp)")
 # One part of a file: "bytes=10-20", "bytes=10-" or "bytes=-20".
 RANGE = re.compile(r"bytes=([0-9]{0,18})-([0-9]{0,18})")
-CHUNK = 256 * 1024
 FOREVER = "public, max-age=31536000, immutable"
+log = logging.getLogger("uvicorn.error")
 
 public = APIRouter(prefix="/v1", tags=["files"])
 admin = APIRouter(prefix="/v1/admin", tags=["admin: files"], dependencies=[Depends(require_admin)])
@@ -73,12 +74,8 @@ def type_of(start: bytes) -> str | None:
 
 
 def intact(name: str) -> bool:
-    """Is the file on the disk, with exactly the content its name says? Reads all of it."""
-    path = settings.files_path / name
-    if not path.is_file():
-        return False
-    with path.open("rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest() == name.split(".")[0]
+    """Is the file where the server keeps it, with exactly the content its name says? Reads all of it."""
+    return storage.current().intact(name)
 
 
 # Use the Mac's PDF reader locally and qpdf on Linux. Only the file path is passed as an argument.
@@ -98,8 +95,12 @@ function run(args) {
 @lru_cache(maxsize=128)
 def _count_pages(path: Path, inode: int, changed_ns: int) -> int:
     """Cache a successful read only while the same file is unchanged."""
-    if not intact(path.name):
+    if not storage.Folder().intact(path.name):
         raise ValueError("Damaged PDF")
+    return _read_pages(path)
+
+
+def _read_pages(path: Path) -> int:
     on_mac = sys.platform == "darwin"
     command = (
         ["/usr/bin/osascript", "-l", "JavaScript", "-e", _PDFKIT, str(path)]
@@ -115,22 +116,97 @@ def _count_pages(path: Path, inode: int, changed_ns: int) -> int:
     return int(output)
 
 
-def page_count(name: str, size: int) -> int | None:
-    """Read even an old upload without a database change. A bad file must not break the admin list."""
+def _ends_like_a_pdf(path: Path, size: int) -> bool:
+    with path.open("rb") as file:
+        file.seek(max(0, size - 1024))
+        return b"%%EOF" in file.read(1024)
+
+
+def _pages_note(name: str) -> Path:
+    """R2 only: the count, kept in the folder. A file never changes under its name, so neither does its count."""
+    return settings.files_path / f".pages-{name}"
+
+
+def _noted_pages(name: str) -> int | None:
+    """The saved count. 0: the pages could not be counted. None: nothing usable is saved."""
+    try:
+        note = _pages_note(name).read_bytes()
+    except OSError:
+        return None
+    return int(note) if re.fullmatch(rb"[0-9]{1,10}", note) else None
+
+
+def _note_pages(path: Path, name: str, size: int) -> None:
+    """Counts the pages of a copy that is on the disk now, so that it need not be downloaded for that.
+
+    "Could not be counted" is saved too, as 0. Uploading the same file again counts it again.
+    """
+    pages = 0
+    try:
+        if _ends_like_a_pdf(path, size):
+            pages = _read_pages(path)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    new = None
+    try:
+        # Written aside and renamed, so that nobody ever reads half a number.
+        handle, new = tempfile.mkstemp(dir=settings.files_path, prefix=".upload-")
+        with os.fdopen(handle, "w") as file:
+            file.write(str(pages))
+        os.replace(new, _pages_note(name))
+    except OSError:  # only the note is lost: the file is fetched and counted again later
+        if new:
+            Path(new).unlink(missing_ok=True)
+
+
+def _count_pages_in_r2(name: str, size: int) -> int | None:
+    store = storage.R2()
+    if store.size(name) != size:
+        return None
+    pages = _noted_pages(name)
+    if pages is None:  # a new server or disk: the file is fetched once
+        settings.files_path.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=settings.files_path, prefix=".upload-") as folder:
+            copy = Path(folder) / name
+            if not store.fetch(name, copy):
+                return None
+            with copy.open("rb") as file:
+                if hashlib.file_digest(file, "sha256").hexdigest() != name.split(".")[0]:
+                    return None
+            _note_pages(copy, name, size)
+        pages = _noted_pages(name)
+    return pages or None
+
+
+def page_count(name: str, size: int, note_if_no_answer: bool = False) -> int | None:
+    """Read even an old upload without a database change. A bad file must not break the admin list.
+
+    `note_if_no_answer`: when R2 does not answer, give the saved count (for the check of a "passed" review).
+    """
     if not NAME.fullmatch(name) or not name.endswith(".pdf"):
         return None
-    path = (settings.files_path / name).absolute()
     try:
+        if settings.storage == "r2":
+            try:
+                return _count_pages_in_r2(name, size)
+            except storage.Unavailable:
+                return (_noted_pages(name) or None) if note_if_no_answer else None
+        path = (settings.files_path / name).absolute()
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_size != size:
             return None
-        with path.open("rb") as file:
-            file.seek(max(0, size - 1024))
-            if b"%%EOF" not in file.read(1024):
-                return None
+        if not _ends_like_a_pdf(path, size):
+            return None
         return _count_pages(path, info.st_ino, info.st_ctime_ns)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+def page_count_without_r2(name: str, size: int) -> int | None:
+    """For answers that must never wait for R2: there only the saved count is read. The folder is read as usual."""
+    if settings.storage == "r2":
+        return _noted_pages(name) or None
+    return page_count(name, size)
 
 
 def page_counts(pdfs: dict[str, int]) -> dict[str, int | None]:
@@ -186,7 +262,10 @@ class NewFile:
         os.fsync(self._file.fileno())
         self._file.close()
         # Also when the file is known: this puts back content that was lost or damaged.
-        os.replace(self._file.name, settings.files_path / name)
+        staged = Path(self._file.name)
+        storage.current().put(staged, name, self.content_type)  # before the record: no record without a file
+        if settings.storage == "r2" and self.ending == "pdf":
+            _note_pages(staged, name, self.size)
         with connect() as db:
             created = db.execute(
                 "INSERT INTO files (name, content_type, size_bytes, created_at) "
@@ -221,6 +300,10 @@ async def upload_file(request: Request, response: Response) -> StoredFile:
         raise HTTPException(413, str(error)) from None
     except WrongContent as error:
         raise HTTPException(415, str(error)) from None
+    except storage.Unavailable as why:
+        log.warning("An upload was not stored: %s.", why)
+        # Not 503: the panel reads that as "there is no admin account".
+        raise HTTPException(502, "The file could not be stored at the moment. Send it again later") from None
     except ClientDisconnect:
         raise HTTPException(400, "The upload was cut off") from None
     if not created:
@@ -254,22 +337,14 @@ def _wanted_part(header: str, size: int) -> tuple[int, int] | None:
     return start, end
 
 
-def _read(path: Path, start: int, length: int) -> Generator[bytes, None, None]:
-    with path.open("rb") as file:
-        file.seek(start)
-        while length > 0 and (piece := file.read(min(CHUNK, length))):
-            length -= len(piece)
-            yield piece
-
-
-class _FromDisk(StreamingResponse):
-    """Closes the file as soon as the answer ends, also when the phone broke the download off.
+class _FromStore(StreamingResponse):
+    """Closes the file, or the connection to R2, as soon as the answer ends, also when the phone broke off.
 
     Left to itself, a file stays open until Python next tidies its memory when the phone leaves while a piece
     is being read. A piece that is being read is always waited for first, so closing here never cuts into it.
     """
 
-    def __init__(self, pieces: Generator[bytes, None, None], **answer: Any) -> None:
+    def __init__(self, pieces: Any, **answer: Any) -> None:  # what `open` of app/storage.py gives
         super().__init__(pieces, **answer)
         self._pieces = pieces
 
@@ -288,23 +363,33 @@ def download_file(name: str, request: Request) -> StreamingResponse:
             saved = db.one("SELECT content_type, size_bytes FROM files WHERE name = :name", name=name)
             if saved and _only_withdrawn_copies_use(db, name):
                 saved = None
-    path = settings.files_path / name
-    # A file that is missing or cut short on the disk is never sent.
-    if not saved or not path.is_file() or path.stat().st_size != saved["size_bytes"]:
+    if not saved:
         raise HTTPException(404, "Not found")
 
     size = saved["size_bytes"]
     etag = f'"{name.split(".")[0]}"'
     headers = {"Accept-Ranges": "bytes", "Cache-Control": FOREVER, "ETag": etag, "X-Content-Type-Options": "nosniff"}
     part = None
-    # If-Range: "only the part, if the file is still this one". Otherwise the whole file.
-    if request.headers.get("if-range", etag) == etag:
-        part = _wanted_part(request.headers.get("range", ""), size)
     status, start, end = 200, 0, size - 1
-    if part:
-        status, (start, end) = 206, part
-        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
-    headers["Content-Length"] = str(end - start + 1)
-    return _FromDisk(
-        _read(path, start, end - start + 1), status_code=status, headers=headers, media_type=saved["content_type"]
-    )
+    try:
+        store = storage.current()
+        # If-Range: "only the part, if the file is still this one". Otherwise the whole file.
+        if request.headers.get("if-range", etag) == etag:
+            try:
+                part = _wanted_part(request.headers.get("range", ""), size)
+            except HTTPException:
+                if store.size(name) != size:  # a file that is not there is 404, whatever part was asked
+                    raise HTTPException(404, "Not found") from None
+                raise
+        if part:
+            status, (start, end) = 206, part
+            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        headers["Content-Length"] = str(end - start + 1)
+        pieces = store.open(name, size, start, end, part=bool(part))
+    except storage.Unavailable as why:
+        log.warning("A file cannot be read: %s.", why)
+        raise HTTPException(502, "The file cannot be read at the moment. Try again later") from None
+    # A file that is missing or cut short where it is kept is never sent.
+    if pieces is None:
+        raise HTTPException(404, "Not found")
+    return _FromStore(pieces, status_code=status, headers=headers, media_type=saved["content_type"])

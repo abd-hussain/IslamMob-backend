@@ -34,7 +34,7 @@ Run `import` before adding any copy by hand. It says what it could not take, and
 
 For PDF page counts the Mac uses its built-in PDFKit. On Linux the server needs `qpdf` (included in the container image). If the reader or file is unavailable, the panel receives a null count. Check the file and both page lists manually before recording a review.
 
-Uploaded files are kept outside the project, in `~/IslamMob-data/files_dev` (`ISLAMMOB_FILES_DIR`). `./scripts.sh backup` saves them together with the database.
+Uploaded files are kept outside the project, in `~/IslamMob-data/files_dev` (`ISLAMMOB_FILES_DIR`). `./scripts.sh backup` saves them together with the database. For testers' server they can be kept in a private Cloudflare R2 bucket instead: [docs/r2.md](docs/r2.md) has the steps, the free limits and how to move the files (`./scripts.sh copy-files`).
 
 When the server can count a PDF's pages, a `passed` review is refused if a sorah or juz starts past the last one.
 
@@ -48,6 +48,8 @@ When the server can count a PDF's pages, a `passed` review is refused if a sorah
 ./scripts.sh backup                      # saves the database and the files, then checks the copy
 ./scripts.sh restore <folder of backup>  # puts it back; `backup` prints the folder's name
 ```
+
+With the files in Cloudflare R2 (`ISLAMMOB_STORAGE=r2`, [docs/r2.md](docs/r2.md)) the same two commands download them from R2 and put them back there.
 
 **Backup.** Each one is a new folder in `~/IslamMob-data/backups_of_files_dev` (beside the files folder). The server may keep running. The folder gets its name only after it was read back and every file matched its SHA-256. A file on the server that is missing or damaged stops the backup, with its name and the files folder: upload that file again, or copy it into the files folder from the `files` folder of an older backup, then repeat. Old backups are never deleted.
 
@@ -69,6 +71,7 @@ Use a newer backup if there is one. If there is none, restore into a new databas
 
 1. Turn off any tunnel or forwarding to this server. `./scripts.sh start` by itself listens only on this Mac.
 2. Start the server, sign in at http://localhost:8000/docs (press **Authorize**, as above), run `GET /v1/admin/mushafs` and keep the answer in a file: it has what you need below. Stop the server.
+   - With the files in Cloudflare R2 (`ISLAMMOB_STORAGE=r2`), now run `ISLAMMOB_STORAGE=local ./scripts.sh copy-files`, **before** step 3, while `.env` still names the old database. It brings the files into the files folder, where step 5 looks for them. Read any `NOT copied` line.
 3. In `.env`, change the database name in `ISLAMMOB_DATABASE_URL` to one that does not exist yet and ends in `_dev`, such as `islammob_restored_dev` (without that line: `postgresql://postgres@localhost:5432/islammob_restored_dev`). The old database stays as it is.
 4. `./scripts.sh restore <folder of backup>`, and type the words it asks for.
 5. `./scripts.sh start`, sign in, and **at once** withdraw every copy the refusal named, with `POST /v1/admin/mushafs/{id}/withdraw` (`confirm_id` is the id again; `replaced_by` and `replacement_coming` as before; a replacement must be published first). The `revision` to send is in `GET /v1/admin/mushafs`, and in the answer to each step.

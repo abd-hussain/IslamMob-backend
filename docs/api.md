@@ -113,6 +113,7 @@ This section describes **version 2.1.0**, the one in the stores. It was read fro
 | 416 | The asked byte range does not exist |
 | 422 | A field is missing or wrong |
 | 429 | Too many wrong sign-in tries, or too many new invite codes or counted installs from one address |
+| 502 | Only on the two file routes, and only when the files are in Cloudflare R2 (section 6): R2 does not answer as it should. Try again later |
 | 503 | No admin account has been made on the server. On `/health/ready`: the server is not ready |
 
 ## 4. Public routes
@@ -225,7 +226,8 @@ Range: bytes=1048576-
 
 - Answers with the file (200), or with the asked part (206), so a download can continue. The answer says its `Content-Type`, `Content-Length`, `Accept-Ranges: bytes` and `ETag` (the SHA-256 in quotes); a part also says `Content-Range`.
 - One range at a time: `bytes=a-b`, `bytes=a-` or `bytes=-n`. Several ranges, or a header the server cannot read, get the whole file (200). The same with an `If-Range` that is not this `ETag`.
-- A file that is missing or cut short on the server's disk is never sent (404).
+- A file that is missing or cut short where the server keeps it is never sent (404).
+- **Where the server keeps files changes nothing for the caller** (section 6). The app and the panel always ask this route and are never sent to Cloudflare. With R2, if it does not answer: **502**, not 404, so a phone keeps its half-done download (section 7, "Downloads", rule 2). If R2 stops in the middle, the connection closes early and the phone continues from there the same way.
 - A file never changes under its name, so it may be cached for ever. A corrected file gets a new address.
 - **A file that only withdrawn copies use is no longer served** (404). A file that another copy also uses, or that no copy uses yet, is served.
 - Full addresses are built from `ISLAMMOB_PUBLIC_URL`, never from the request.
@@ -239,7 +241,7 @@ How the phone continues a download that broke off: the resume rule in section 7,
 - **Other addresses** get the same status and file but no `Access-Control-Allow-Origin`, so their browser keeps the answer from the page; a preflight gets 400. This does not make a file private: anyone who has its address can still download it, or show a picture with a plain `<img>`.
 - A 500 carries no `Access-Control-Allow-Origin`: the page sees a network error.
 
-Errors: 404 unknown or withdrawn file, 416 the asked part begins after the end of the file.
+Errors: 404 unknown or withdrawn file, 416 the asked part begins after the end of the file, 502 R2 does not answer.
 
 ```json
 {"detail": "Not found"}
@@ -463,6 +465,11 @@ Decided by the founder: phones remove it and require the corrected copy.
 Every admin copy response includes `pdf.page_count`, a positive whole number read from the PDF, including files stored before this change. The field is read-only and the public list is unchanged.
 
 A missing or damaged file, an unreadable count or a timeout gives `"page_count": null` on that copy. The list still loads. Reload to retry. A save, review, publish, hide or withdraw is saved before the PDF is read, so a slow file delays only the answer, never the change. Warn the reviewer when the count is unknown. This alone does not block a `passed` review. Never infer the count from the last surah or juz.
+
+**With the files in Cloudflare R2** (section 6) the fields are the same, and:
+- the answers of `hide` and `withdraw` never ask R2: they give the count the server has saved, or `null`;
+- when R2 does not answer, a `passed` review uses the saved count, so a start page past the end is still refused. A file that R2 says it does not have gives `null`;
+- a PDF that could not be counted stays `null`, also after a reload: upload the same file again to count it again.
 
 No body. Every copy, withdrawn ones too, in `position` order. Each has the fields of a `mushafs` entry of the public list, and `preview_file` (`null` when `preview_url` is), `pdf_file`, `position`, `hidden`, `state`, `revision`, `review` (`null` until recorded), `published_at` (first publication; for an imported copy, the time of the import; `null` if never), `withdrawn_at`, `replaced_by` and `replacement_coming` (all three `null` unless withdrawn; a withdrawn copy can have `replaced_by: null`) and `updated_at`. This is **the copy object** that the routes below answer with. Page lists are shortened here.
 
@@ -750,7 +757,7 @@ The body is the file itself (not a form), with `Content-Type` `application/pdf`,
 
 Both new and repeated PDF uploads include `page_count` at the top level, with the same meaning as `pdf.page_count` above. A PDF with an unreadable count returns `null` and keeps its usual upload status. Image responses are unchanged.
 
-201 for a new file, 200 if the same file is already there (sending it again also repairs a lost or damaged one). Errors: 400 cut off, 401, 413, 415.
+201 for a new file, 200 if the same file is already there (sending it again also repairs a lost or damaged one). Errors: 400 cut off, 401, 413, 415, 502 R2 did not take the file (nothing is recorded: send it again).
 
 ### `GET /v1/admin/referrals`
 
@@ -866,7 +873,7 @@ The tables are made by the files in `migrations/`, which `start` and `create-adm
 
 `state` is not stored. With `withdrawn_at` filled a copy is `withdrawn`. Else with `published_at` empty it is `draft` or `checked` (by `review_result`); otherwise it is `published` or `hidden` (by `hidden`). So **every imported copy gets `published_at`**, the time of the import, hidden ones too, and is locked from the start.
 
-The file contents are in the folder `ISLAMMOB_FILES_DIR` (development, if not set: `~/IslamMob-data/files_dev`; production has to set it). Development and production each have their own database, folder, admin account and public address, all from the environment. The database has to be backed up together with the folder. No route deletes a file.
+The file contents are in the folder `ISLAMMOB_FILES_DIR` (development, if not set: `~/IslamMob-data/files_dev`; production has to set it), which is the default, or in a private Cloudflare R2 bucket with `ISLAMMOB_STORAGE=r2` ([setup, moving and limits](r2.md)). With R2 the folder is still needed: uploads pass through it, and it keeps the PDF page counts. Development and production each have their own database, folder or bucket, admin account and public address, all from the environment. The database has to be backed up together with the files. No route deletes a file.
 
 The Mac uses local PostgreSQL. The database address is `ISLAMMOB_DATABASE_URL`. **The password goes in `ISLAMMOB_DATABASE_PASSWORD`, never in the address.** Production and hosted development need an explicit address. With `ISLAMMOB_HOSTED=true` the server rejects embedded passwords and requires TLS, even on the same computer. It checks the negotiated connection before using it. See the [Fly.io steps](fly.md) before giving anyone a tester address.
 

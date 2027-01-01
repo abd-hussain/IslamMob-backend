@@ -294,9 +294,15 @@ def _read_back(db: Database, mushaf_id: str) -> tuple[Any, dict[str, int]]:
 
 
 def _answer(row: Any, sizes: dict[str, int]) -> Copy:
-    """Reads the PDF, so only call it after the change is saved: a slow file never delays hiding a copy."""
+    """Reads the PDF, so only call it after the change is saved: a slow file never delays a change."""
     name = row["pdf_file"]
     return _copy(row, sizes, files.page_count(name, sizes[name]))
+
+
+def _answer_at_once(row: Any, sizes: dict[str, int]) -> Copy:
+    """For hiding and withdrawing a wrong copy: the answer does not wait for R2 either."""
+    name = row["pdf_file"]
+    return _copy(row, sizes, files.page_count_without_r2(name, sizes[name]))
 
 
 def check_field(field: str, value: Any, sizes: dict[str, int]) -> None:
@@ -340,7 +346,7 @@ def _pdf_pages(mushaf_id: str) -> tuple[str, int | None]:
     with connect() as db:
         name = _find(all_rows(db), mushaf_id)["pdf_file"]
         size = _sizes(db)[name]
-    return name, files.page_count(name, size)
+    return name, files.page_count(name, size, note_if_no_answer=True)
 
 
 def _last_start(row: Any) -> int:
@@ -428,6 +434,8 @@ def review_mushaf(id: str, review: NewReview) -> Copy:
             values["hidden"] = True
         _change(db, row, **values)
         saved = _read_back(db, id)
+    if counted:  # read already: do not wait for R2 a second time
+        return _copy(*saved, counted[1])
     return _answer(*saved)
 
 
@@ -474,7 +482,7 @@ def hide_mushaf(id: str) -> Copy:
             id=row["id"],
         )
         saved = _read_back(db, id)
-    return _answer(*saved)
+    return _answer_at_once(*saved)
 
 
 @admin.post("/mushafs/{id}/withdraw")
@@ -510,7 +518,7 @@ def withdraw_mushaf(id: str, withdraw: Withdraw) -> Copy:
                 replacement_coming=withdraw.replacement_coming,
             )
         saved = _read_back(db, id)
-    return _answer(*saved)
+    return _answer_at_once(*saved)
 
 
 @admin.delete("/mushafs/{id}", status_code=204, response_class=Response)

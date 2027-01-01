@@ -20,6 +20,11 @@ os.environ.update(
     ISLAMMOB_MAX_UPLOAD_MB="1",
     ISLAMMOB_FIREBASE_PROJECT="",  # no test may reach a real project
     ISLAMMOB_INVITE_URL="",
+    ISLAMMOB_STORAGE="local",  # no test may reach a real bucket, whatever .env says
+    ISLAMMOB_R2_ENDPOINT="",
+    ISLAMMOB_R2_BUCKET="",
+    ISLAMMOB_R2_ACCESS_KEY_ID="",
+    ISLAMMOB_R2_SECRET_ACCESS_KEY="",
 )
 
 import pytest  # noqa: E402

@@ -1,6 +1,6 @@
 #!/bin/bash
 # The one place that knows where the Python packages are.
-# ./scripts.sh test | start | create-admin | import | compare | backup | restore | check
+# ./scripts.sh test | start | create-admin | import | compare | copy-files | backup | restore | check
 # Packages live outside the project, one folder per version of the requirements, so every copy of the code shares them.
 set -e
 CALLED_FROM="$PWD"
@@ -18,7 +18,7 @@ case "$1" in
   start)
     "$ENV/bin/python" -m app.manage migrate
     exec "$ENV/bin/python" -m uvicorn app.main:app --reload --no-server-header --port "${PORT:-8000}" ;;
-  create-admin | import | compare) exec "$ENV/bin/python" -m app.manage "$1" ;;
+  create-admin | import | compare | copy-files) exec "$ENV/bin/python" -m app.manage "$1" ;;
   backup | restore)
     COMMAND="$1"
     shift
@@ -37,5 +37,5 @@ case "$1" in
     "$BUILD/bin/python" -m pip uninstall -q -y --disable-pip-version-check setuptools pip
     "$ENV/bin/pip-audit" --progress-spinner off --path "$BUILD"/lib/python*/site-packages
     echo "Analysis, build and package check passed." ;;
-  *) echo "./scripts.sh test   or   start   or   create-admin   or   import   or   compare   or   backup [folder]   or   restore <folder>   or   check"; exit 1 ;;
+  *) echo "./scripts.sh test   or   start   or   create-admin   or   import   or   compare   or   copy-files   or   backup [folder]   or   restore <folder>   or   check"; exit 1 ;;
 esac
