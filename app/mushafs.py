@@ -11,14 +11,17 @@ Every change is written only if the copy still has the `revision` it was read wi
 
 import json
 import re
+import sqlite3
+from contextlib import suppress
 from datetime import date, timedelta
 from typing import Annotated, Any, Literal
 
+import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import clock, files
+from app import clock, files, history
 from app.auth import require_admin
 from app.db import Database, connect
 
@@ -124,6 +127,8 @@ class NewReview(Body):
     result: Literal["passed", "failed"]
     date: str
     note: Annotated[str, Field(max_length=500)] = ""
+    # The panel's tick. Only the history keeps it.
+    no_page_missing_or_repeated: bool | None = None
 
 
 class Publish(Body):
@@ -354,12 +359,48 @@ def _last_start(row: Any) -> int:
     return max(page for field in PAGE_LISTS for page in json.loads(row[field]).values())
 
 
+def _as_recorded(row: Any) -> dict[str, Any]:
+    """What the history compares: every start page is a field of its own."""
+    values = saved_content(row)
+    for field in PAGE_LISTS:
+        values.update({f"{field}.{key}": page for key, page in values.pop(field).items()})
+    coming = row["replacement_coming"]
+    values.update(
+        state=state_of(row),
+        review_result=row["review_result"],
+        review_date=row["review_date"],
+        review_note=row["review_note"],
+        replaced_by=row["replaced_by"],
+        replacement_coming=None if coming is None else bool(coming),
+    )
+    return values
+
+
+def _record(db: Database, action: str, before: Any, after: Any, **more: Any) -> str | None:
+    """Adds the change to the history, with the copy's id, name and riwayah as they are now. A review is kept
+    also when it says again what was saved."""
+    changes = history.differences(
+        None if before is None else _as_recorded(before), None if after is None else _as_recorded(after)
+    )
+    if not changes and action != "reviewed":
+        return None
+    row = before if after is None else after
+    return history.write(db, "mushaf", action, mushaf=history.copy_then(row), changes=changes, **more)
+
+
+def _page_warnings(pages: int | None, row: Any) -> list[str]:
+    if pages is None:
+        return ["page_count_unknown"]
+    return ["start_page_past_end"] if _last_start(row) > pages else []
+
+
 @admin.put("/mushafs/{id}", responses={201: {"model": Copy}})
 def save_mushaf(id: str, new: CopyContent, response: Response) -> Copy:
     content = new.model_dump()
     if "riwayah" not in new.model_fields_set:
         del content["riwayah"]
     with connect() as db:
+        history.hold(db)
         rows = all_rows(db)
         sizes = _sizes(db)
         row = rows.get(id)
@@ -397,6 +438,8 @@ def save_mushaf(id: str, new: CopyContent, response: Response) -> Copy:
                 changed.update(review_result=None, review_date=None, review_note=None)
             _change(db, row, **for_the_database(changed))
         saved = _read_back(db, id)
+        action = "added" if row is None else "moved" if set(changed) == {"position"} else "edited"
+        _record(db, action, row, saved[0])
     return _answer(*saved)
 
 
@@ -415,6 +458,7 @@ def review_mushaf(id: str, review: NewReview) -> Copy:
     # Read before the transaction, so a slow file holds no database connection and delays no other change.
     counted = _pdf_pages(id) if review.result == "passed" else None
     with connect() as db:
+        history.hold(db)
         row = _find(all_rows(db), id)
         _current(row, review.revision)
         state = state_of(row)
@@ -434,14 +478,31 @@ def review_mushaf(id: str, review: NewReview) -> Copy:
             values["hidden"] = True
         _change(db, row, **values)
         saved = _read_back(db, id)
+        entry = _record(
+            db,
+            "reviewed",
+            row,
+            saved[0],
+            review={
+                "result": review.result,
+                "date": review.date,
+                "note": review.note,
+                "no_page_missing_or_repeated": review.no_page_missing_or_repeated,
+                "warnings": _page_warnings(counted[1], row) if counted else None,
+            },
+        )
     if counted:  # read already: do not wait for R2 a second time
         return _copy(*saved, counted[1])
-    return _answer(*saved)
+    answer = _answer(*saved)
+    with suppress(psycopg.Error, sqlite3.Error):  # the review is saved: only its warnings would be missing
+        history.complete_review(entry, _page_warnings(answer.pdf.page_count, saved[0]))
+    return answer
 
 
 @admin.post("/mushafs/{id}/publish")
 def publish_mushaf(id: str, publish: Publish) -> Copy:
     with connect() as db:
+        history.hold(db)
         rows = all_rows(db)
         row = _find(rows, id)
         _current(row, publish.revision)
@@ -464,12 +525,14 @@ def publish_mushaf(id: str, publish: Publish) -> Copy:
         if state != "published":
             _change(db, row, hidden=False, published_at=row["published_at"] or clock.stamp(clock.utc_now()))
         saved = _read_back(db, id)
+        _record(db, "published", row, saved[0])
     return _answer(*saved)
 
 
 @admin.post("/mushafs/{id}/hide")
 def hide_mushaf(id: str) -> Copy:
     with connect() as db:
+        history.hold(db)
         row = _find(all_rows(db), id)
         if row["published_at"] is None:
             raise HTTPException(409, "This copy was never published")
@@ -482,12 +545,14 @@ def hide_mushaf(id: str) -> Copy:
             id=row["id"],
         )
         saved = _read_back(db, id)
+        _record(db, "hidden", row, saved[0])
     return _answer_at_once(*saved)
 
 
 @admin.post("/mushafs/{id}/withdraw")
 def withdraw_mushaf(id: str, withdraw: Withdraw) -> Copy:
     with connect() as db:
+        history.hold(db)
         rows = all_rows(db)
         row = _find(rows, id)
         target = withdraw.replaced_by
@@ -518,13 +583,19 @@ def withdraw_mushaf(id: str, withdraw: Withdraw) -> Copy:
                 replacement_coming=withdraw.replacement_coming,
             )
         saved = _read_back(db, id)
+        # Named now: a replacement's riwayah can still change later, while it is hidden.
+        replacement = {"old": history.replacement_of(row, rows), "new": history.replacement_of(saved[0], rows)}
+        action = "withdrawn" if row["withdrawn_at"] is None else "replacement_changed"
+        _record(db, action, row, saved[0], replacement=replacement)
     return _answer_at_once(*saved)
 
 
 @admin.delete("/mushafs/{id}", status_code=204, response_class=Response)
 def delete_mushaf(id: str) -> None:
     with connect() as db:
+        history.hold(db)
         row = _find(all_rows(db), id)
         deleted = db.execute("DELETE FROM mushafs WHERE id = :id AND published_at IS NULL", id=row["id"]).rowcount
         if not deleted:
             raise HTTPException(409, "A copy that was published is never deleted")
+        _record(db, "deleted", row, None)

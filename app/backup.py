@@ -16,7 +16,7 @@ from typing import Any
 
 import psycopg
 
-from app import clock, files, mushafs, storage
+from app import clock, files, history, mushafs, storage
 from app.db import MIGRATIONS, SQLITE, Database, connect, create_database_if_missing, run_migrations
 from app.settings import PRACTICE_NAMES, settings
 
@@ -25,8 +25,10 @@ PROJECT = Path(__file__).resolve().parent.parent
 # A table comes before the tables that point to it.
 SAVED = (
     "app_settings", "admin", "files", "mushafs", "hijri_authorities", "hijri_months",
-    "referral_codes", "referred_installs",
+    "referral_codes", "referred_installs", "history", "history_state",
 )
+# A restore does not replace these: it keeps what the server holds and what the backup holds together.
+HISTORY = ("history", "history_state")
 # Sign-ins and wrong tries. A restore ends every sign-in, so a token that was signed out never works again.
 NOT_SAVED = ("admin_tokens", "login_failures")
 COLUMN = re.compile(r"[a-z_][a-z0-9_]*")  # names from a backup become part of a query
@@ -55,6 +57,15 @@ def _not_newer(migrations: list[str], what: str) -> None:
 def _begin(db: Database) -> None:
     """Everything that follows on this connection sees one moment, and is saved or undone as a whole."""
     db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ" if db.postgres else "BEGIN")
+
+
+def _stop_other_changes(db: Database) -> None:
+    """For the restore. Changes from the panel wait until it is done, so that none can be saved between reading
+    the history and putting it back."""
+    if not db.postgres:
+        _begin(db)
+    elif "history_state" in _tables(db):
+        db.execute("LOCK TABLE history_state IN ACCESS EXCLUSIVE MODE")
 
 
 def _database_name(db: Database) -> str:
@@ -286,12 +297,96 @@ def _authorities_undone(now: Data, saved: Data) -> list[str]:
     ]
 
 
+def _safety(copy: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What decides whether a Quran copy is shown, removed or replaced, and how it is labelled."""
+    if copy is None:
+        return None
+    coming = copy["replacement_coming"]
+    return {
+        "state": mushafs.state_of(copy),
+        "review_result": copy["review_result"],
+        "riwayah": copy.get("riwayah"),
+        "replaced_by": copy["replaced_by"],
+        "replacement_coming": None if coming is None else bool(coming),  # SQLite keeps 0 and 1
+    }
+
+
+def _restored(now: Data, saved: Data, created_at: str) -> dict[str, Any]:
+    """For the history: every Quran copy and every Hijri date that the restore changed."""
+
+    def copies(data: Data) -> dict[str, dict[str, Any]]:
+        return {copy["id"]: copy for copy in data.get("mushafs", [])}
+
+    def months(data: Data) -> dict[tuple[str, str, str], str]:
+        rows = data.get("hijri_months", [])
+        return {(row["country"], row["authority"], row["month"]): row["starts_on"] for row in rows}
+
+    def names(data: Data) -> dict[tuple[str, str], dict[str, str]]:
+        rows = data.get("hijri_authorities", [])
+        return {(row["country"], row["id"]): {key: row[key] for key in ("name_ar", "name_en")} for row in rows}
+
+    copies_before, copies_after = copies(now), copies(saved)
+    changed = []
+    for mushaf_id in sorted(copies_before.keys() | copies_after.keys()):
+        old, new = copies_before.get(mushaf_id), copies_after.get(mushaf_id)
+        changes = history.differences(_safety(old), _safety(new))
+        if not changes:
+            continue
+        replacement = None
+        if {"replaced_by", "replacement_coming"} & {change["field"] for change in changes}:
+            replacement = {
+                "old": history.replacement_of(old, copies_before),
+                "new": history.replacement_of(new, copies_after),
+            }
+        changed.append({**history.copy_then(new or old), "changes": changes, "replacement": replacement})
+
+    months_before, months_after = months(now), months(saved)
+    named = {**names(now), **names(saved)}  # as after the restore; as before for an authority it removed
+    dates = [
+        {
+            "country": country,
+            "authority": authority,
+            "month": month,
+            **named[country, authority],
+            "old": months_before.get((country, authority, month)),
+            "new": months_after.get((country, authority, month)),
+        }
+        for country, authority, month in sorted(months_before.keys() | months_after.keys())
+        if months_before.get((country, authority, month)) != months_after.get((country, authority, month))
+    ]
+    return {"backup_made_at": created_at, "mushafs": changed, "hijri_months": dates}
+
+
+def _said(field: str, value: Any) -> Any:
+    if value is not None:
+        return value
+    return "not there" if field in ("state", "starts_on") else "none"
+
+
+def _say_what_changed(restored: dict[str, Any]) -> None:
+    """The same lists as the history's entry, for whoever ran the command."""
+    lines = []
+    for copy in restored["mushafs"]:
+        changes = ", ".join(
+            f"{change['field']} {_said(change['field'], change['old'])} -> {_said(change['field'], change['new'])}"
+            for change in copy["changes"]
+        )
+        lines.append(f"  Quran copy {copy['id']}: {changes}")
+    lines += [
+        f"  Hijri {month['country']}/{month['authority']} {month['month']}: "
+        f"{_said('starts_on', month['old'])} -> {_said('starts_on', month['new'])}"
+        for month in restored["hijri_months"]
+    ]
+    unchanged = "No Quran copy (state, review, riwayah, replacement) or Hijri date changed."
+    print("\n".join(["Changed by this restore:", *lines] if lines else [unchanged]))
+
+
 def _files_on_server() -> set[str]:
     return {name for name in storage.current().names() if files.NAME.fullmatch(name)}
 
 
 def _counts(data: Data) -> str:
-    return ", ".join(f"{table} {len(data.get(table, []))}" for table in SAVED)
+    return ", ".join(f"{table} {len(data.get(table, []))}" for table in SAVED if table != "history_state")
 
 
 def _confirmed(database: str) -> bool:
@@ -338,10 +433,10 @@ def _replace_rows(db: Database, migrations: list[str], data: Data) -> None:
     # Migrations can insert rows (007, 008). The backup includes edits and deletions of those rows.
     tables = _tables(db)
     for table in reversed(SAVED):
-        if table in tables:
+        if table in tables and table not in HISTORY:
             db.execute(f"DELETE FROM {table}")
     for table in SAVED:
-        for row in data.get(table, []):
+        for row in [] if table in HISTORY else data.get(table, []):
             # A copy may name a replacement that is not in yet: those names are written afterwards.
             _insert(db, table, {**row, "replaced_by": None} if table == "mushafs" else row)
     for copy in data.get("mushafs", []):
@@ -377,6 +472,7 @@ def restore(source: str) -> int:
         where = storage.current().where
         print(f'The database "{database}" holds now: {_counts(now)}. Files in {where}: {len(on_server)}.')
         print("Everything in the database is replaced by the backup. Changes made since then are lost.")
+        print("Only the history of changes is kept, and the restore is added to it.")
         if again := _shown_again(now, data):
             print(f"WARNING: phones would see these Quran copies again: {', '.join(again)}")
         if gone := _would_vanish(now, data):
@@ -411,9 +507,13 @@ def restore(source: str) -> int:
     _put_back_files(folder, data)
     try:
         with connect() as db:
-            _begin(db)
-            _must_not_come_back(_read(db)[1], data)  # again: the question may have waited a long time
+            _stop_other_changes(db)
+            now = _read(db)[1]  # again: the question may have waited a long time
+            _must_not_come_back(now, data)
             _replace_rows(db, manifest["migrations"], data)
+            history.keep_after_restore(db, now, data)
+            restored = _restored(now, data, manifest["created_at"])
+            history.write(db, "restore", "restored", restore=restored)
     except (psycopg.Error, sqlite3.Error) as error:
         # Not the driver's text: it can quote what is in the rows.
         print(f"Restore failed ({type(error).__name__}). The database was left as it was.")
@@ -423,5 +523,6 @@ def restore(source: str) -> int:
     if extra:
         where = storage.current().where
         print(f"{extra} files that are not in the backup were left in {where}. They are not served.")
+    _say_what_changed(restored)
     print(f"Restored into {settings.environment}. Everyone who was signed in to the panel is signed out.")
     return 0

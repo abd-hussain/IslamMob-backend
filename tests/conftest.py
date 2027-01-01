@@ -49,6 +49,8 @@ TABLES = (  # a table comes after the tables that point to it
     "hijri_authorities",
     "referral_codes",
     "referred_installs",
+    "history",
+    "history_state",
 )
 
 

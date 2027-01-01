@@ -18,10 +18,12 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 
+from app import clock
 from app.settings import settings
 
 MIGRATIONS = Path(__file__).parent.parent / "migrations"
 SQLITE = "sqlite:///"
+HISTORY = "009_history.sql"
 # Any fixed number. Servers that start at the same moment take turns at the tables.
 MIGRATION_LOCK = 4_815_001
 # A hosted database takes only so many connections at once, and refuses the rest. Requests above the
@@ -197,4 +199,6 @@ def run_migrations(db: Database, only: Collection[str] | None = None) -> list[st
             raise
         db.execute("INSERT INTO schema_migrations (name) VALUES (:name)", name=file.name)
         applied.append(file.name)
+        if file.name == HISTORY:  # SQL that both databases understand cannot write our kind of time
+            db.execute("UPDATE history_state SET started_at = :now", now=clock.stamp(clock.utc_now()))
     return applied

@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.guards import NEVER_STORED
+from app.history import History
 from app.main import app
 
 DOC = (Path(__file__).parent.parent / "docs" / "api.md").read_text(encoding="utf-8")
@@ -159,3 +160,10 @@ def test_examples_follow_the_rules_of_the_document() -> None:
 
     body = example_of("PUT /v1/admin/app-settings/{platform}")
     assert body["confirm_min_supported_version"] == body["min_supported_version"]
+
+
+def test_the_history_example_has_exactly_the_keys_the_server_answers() -> None:
+    example = example_of("GET /v1/admin/history")
+    # Nothing is left out and nothing is added: reading it through the server's own model changes nothing.
+    assert History.model_validate(example).model_dump() == example
+    assert {entry["kind"] for entry in example["entries"]} == {"app_settings", "mushaf", "hijri_month", "restore"}
