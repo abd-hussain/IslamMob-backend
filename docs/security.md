@@ -42,11 +42,13 @@ The first routes where anybody can write to the database (`docs/api.md`, section
 7. **Database:** its own account without administrator rights, and `sslmode=require` if it is on another computer. A tester server demands TLS, also on the same computer, and checks that the connection really has it. Production does not check: whoever sets it up must. `require` encrypts but does not prove who the database is; `verify-full` does, and needs the provider's certificate, which the image does not hold.
    **The Fly image starts as `root`**, only to give its disk to user 10001 (`app/volume.py`), then runs no server code as `root`. The host's shell is `root`: give commands through that file.
 
+**With the files in Cloudflare R2** ([r2.md](r2.md), added 1 January 2027): the bucket stays private, the token is for that one bucket, and the keys are only in the environment. Phones never get an address or a signed link of R2. Not tried against a real account.
+
 **Low**
 
 8. An upload is checked only by how it begins. Only the admin can upload, and the reviewer checks each Quran copy.
 9. A file not yet published can be downloaded by somebody who already knows its SHA-256.
-10. A server killed during an upload leaves a `.upload-…` file in the files folder. It is never served.
+10. A server killed during an upload, or while fetching a file from R2 to count its pages, leaves a `.upload-…` file or folder in the files folder. It is never served.
 11. **Package versions: fixed** in `requirements.txt`. Rebuild the image to take system fixes for `python:3.14-slim` and its `qpdf` package. pip-audit checks only Python packages. The server reads page counts with PDFKit on the Mac and qpdf on Linux. Each reader runs without a shell or the server's settings and has a 10-second limit. The admin list waits up to 20 seconds for all counts together.
 12. Backups (`./scripts.sh backup`) are not encrypted and hold the admin's email and password hash. Only their folder's permissions protect them. In production, keep a copy on another machine, encrypted, and make backups on a schedule: nothing does that yet.
 

@@ -1,6 +1,6 @@
 """Commands run on the server's computer, through scripts.sh.
 
-migrate, create-admin, import, compare, backup, restore.
+migrate, create-admin, import, compare, copy-files, backup, restore.
 """
 
 import getpass
@@ -9,12 +9,12 @@ import sys
 
 import psycopg
 
-from app import backup, moving
+from app import backup, copying, moving
 from app.auth import MIN_PASSWORD, create_admin
 from app.db import create_database_if_missing, migrate
 from app.settings import settings
 
-COMMANDS = ("migrate", "create-admin", "import", "compare", "backup", "restore")
+COMMANDS = ("migrate", "create-admin", "import", "compare", "copy-files", "backup", "restore")
 # How many words may follow a command. The others take none.
 ARGUMENTS = {"backup": (0, 1), "restore": (1,)}
 
@@ -70,6 +70,8 @@ def main(arguments: list[str]) -> int:
             return save_or_restore(command, rest[0] if rest else None)
         if command == "compare":  # changes nothing, so it makes no database and no tables
             return moving.compare()
+        if command == "copy-files":  # reads the list of files, and changes nothing in the database
+            return copying.copy_files()
         create_database_if_missing()
         for name in migrate():
             print(f"Database updated: {name}")

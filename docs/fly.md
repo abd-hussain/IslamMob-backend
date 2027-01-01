@@ -74,7 +74,7 @@ FORWARDED_ALLOW_IPS=172.16.0.0/12
 
 `ISLAMMOB_ENVIRONMENT`, `ISLAMMOB_HOSTED`, the files folder and the port are already in `fly.dev.toml`.
 
-**4. Disk: 3 GB.** It holds the files and one backup of them, so keep uploaded files under about 1 GB. Use only sample files until R2 is built.
+**4. Disk: 3 GB.** With the files in the folder it holds them and one backup of them, so keep uploaded files under about 1 GB. To keep them in Cloudflare R2 instead, follow [r2.md](r2.md) and add its five settings in step 3. The disk is still used for uploads and backups.
 
 ```sh
 fly volumes create files_dev --size 3 --region "$FLY_REGION" --app "$FLY_APP"

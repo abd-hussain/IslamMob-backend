@@ -10,7 +10,8 @@
   ISLAMMOB_FILES_DIR = "/data/files_dev"
   PORT = "8000"
 
-# Until R2 is implemented, the files and local backup copies need a persistent volume.
+# Uploads and local backup copies need a persistent volume, and so do the files unless they are in R2 (docs/r2.md:
+# its settings are secrets on the host, never written here).
 [[mounts]]
   source = "files_dev"
   destination = "/data"

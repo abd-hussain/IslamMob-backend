@@ -21,6 +21,8 @@ It is in `IslamMob-admin/scripts.sh`, lines 30-47. It stops if a server may alre
 | `ISLAMMOB_PUBLIC_URL` | `http://localhost:8000` |
 | `PORT` | `8000` |
 
+**If the backend's `.env` says `ISLAMMOB_STORAGE=r2`,** the practice server refuses to start, so made-up files never reach the real bucket. The command above must then also set `ISLAMMOB_STORAGE=local` (not added to the admin script yet).
+
 Then it runs the backend's `scripts.sh create-admin`, checks port 8000 again, and runs `scripts.sh start`. Both folders must sit side by side, named `IslamMob-backend` and `IslamMob-admin`.
 
 ## The backend code it relies on
@@ -61,7 +63,7 @@ FastAPI server for the IslamMob phone app and its admin panel. It needs **Python
 `scripts.sh`, line 21:
 
 ~~~bash
-  create-admin | import | compare) exec "$ENV/bin/python" -m app.manage "$1" ;;
+  create-admin | import | compare | copy-files) exec "$ENV/bin/python" -m app.manage "$1" ;;
 ~~~
 
 **Does:** makes the tables, then asks for an email and a password (12 characters or more, typed twice). **The practice needs:** success, or it does not start the server.

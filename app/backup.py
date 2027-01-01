@@ -7,7 +7,6 @@ server can be restored by a newer one.
 
 import hashlib
 import json
-import os
 import re
 import shutil
 import sqlite3
@@ -17,7 +16,7 @@ from typing import Any
 
 import psycopg
 
-from app import clock, files, mushafs
+from app import clock, files, mushafs, storage
 from app.db import MIGRATIONS, SQLITE, Database, connect, create_database_if_missing, run_migrations
 from app.settings import PRACTICE_NAMES, settings
 
@@ -135,15 +134,19 @@ def check(folder: Path) -> tuple[dict[str, Any], Data]:
 
 def _write(work: Path, migrations: list[str], data: Data, created_at: str) -> None:
     (work / "files").mkdir()
+    store = storage.current()
     for row in data.get("files", []):
         name = row["name"]
-        if not files.intact(name):  # the server's own file: said here, so that nobody takes it for a bad backup
+        copy = work / "files" / name
+        # The server's own file: said here, so that nobody takes it for a bad backup.
+        if not store.fetch(name, copy) or _sha256(copy) != name.split(".")[0]:
+            by_hand = ""
+            if isinstance(store, storage.Folder):
+                by_hand = ', or copy it into that folder from the folder "files" of an older backup'
             raise Refused(
-                f"No backup was made: the file {name} is missing or damaged in the files folder "
-                f"{settings.files_path}. Upload that file again, or copy it into that folder from the folder "
-                '"files" of an older backup. Then make the backup.'
+                f"No backup was made: the file {name} is missing or damaged in {store.where}. "
+                f"Upload that file again{by_hand}. Then make the backup."
             )
-        shutil.copyfile(settings.files_path / name, work / "files" / name)
     content = json.dumps(data, ensure_ascii=False, indent=1).encode()
     (work / "data.json").write_bytes(content)
     manifest = {
@@ -284,9 +287,7 @@ def _authorities_undone(now: Data, saved: Data) -> list[str]:
 
 
 def _files_on_server() -> set[str]:
-    if not settings.files_path.is_dir():
-        return set()
-    return {path.name for path in settings.files_path.iterdir() if files.NAME.fullmatch(path.name)}
+    return {name for name in storage.current().names() if files.NAME.fullmatch(name)}
 
 
 def _counts(data: Data) -> str:
@@ -305,19 +306,23 @@ def _confirmed(database: str) -> bool:
 def _put_back_files(folder: Path, data: Data) -> None:
     """Adds the files that are missing or damaged. A file is named after its content, so none is ever changed."""
     settings.files_path.mkdir(parents=True, exist_ok=True)
+    store = storage.current()
     for row in data.get("files", []):
         name = row["name"]
-        if files.intact(name):
-            continue
-        with tempfile.NamedTemporaryFile(dir=settings.files_path, prefix=".upload-", delete=False) as new:
-            part = Path(new.name)
         try:
-            shutil.copyfile(folder / "files" / name, part)
-            if _sha256(part) != name.split(".")[0]:
-                raise Refused(f"The file {name} did not arrive whole. The database was not changed.")
-            os.replace(part, settings.files_path / name)
-        finally:
-            part.unlink(missing_ok=True)
+            if store.intact(name):
+                continue
+            with tempfile.NamedTemporaryFile(dir=settings.files_path, prefix=".upload-", delete=False) as new:
+                part = Path(new.name)
+            try:
+                shutil.copyfile(folder / "files" / name, part)
+                if _sha256(part) != name.split(".")[0]:
+                    raise Refused(f"The file {name} did not arrive whole. The database was not changed.")
+                store.put(part, name, row["content_type"])
+            finally:
+                part.unlink(missing_ok=True)
+        except storage.Unavailable as why:
+            raise Refused(f"{why}. The database was not changed.") from None
 
 
 def _insert(db: Database, table: str, row: dict[str, Any]) -> None:
@@ -369,7 +374,8 @@ def restore(source: str) -> int:
 
     on_server = _files_on_server()
     if any(now.values()) or on_server:
-        print(f'The database "{database}" holds now: {_counts(now)}. {settings.files_path} has {len(on_server)} files.')
+        where = storage.current().where
+        print(f'The database "{database}" holds now: {_counts(now)}. Files in {where}: {len(on_server)}.')
         print("Everything in the database is replaced by the backup. Changes made since then are lost.")
         if again := _shown_again(now, data):
             print(f"WARNING: phones would see these Quran copies again: {', '.join(again)}")
@@ -415,6 +421,7 @@ def restore(source: str) -> int:
 
     extra = len(on_server - {row["name"] for row in data.get("files", [])})
     if extra:
-        print(f"{extra} files that are not in the backup were left in the files folder. They are not served.")
+        where = storage.current().where
+        print(f"{extra} files that are not in the backup were left in {where}. They are not served.")
     print(f"Restored into {settings.environment}. Everyone who was signed in to the panel is signed out.")
     return 0

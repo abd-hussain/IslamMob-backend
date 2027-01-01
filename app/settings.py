@@ -35,6 +35,12 @@ class Settings(BaseSettings):
     invite_url: str = ""
     files_dir: str = "~/IslamMob-data/files_dev"  # the contents of uploaded files
     max_upload_mb: int = Field(500, ge=1)
+    # Where the contents of files are kept: "local" is files_dir, "r2" a private Cloudflare R2 bucket (docs/r2.md).
+    storage: Literal["local", "r2"] = "local"
+    r2_endpoint: str = ""  # holds the Cloudflare account number: never write it into the code
+    r2_bucket: str = Field("", pattern=r"^([a-z0-9][a-z0-9-]{1,61}[a-z0-9])?$")  # R2's own rule for names
+    r2_access_key_id: SecretStr = SecretStr("")
+    r2_secret_access_key: SecretStr = SecretStr("")
     # The project the import and the comparison read. It becomes part of a web address, so only its own letters.
     firebase_project: str = Field("", pattern=r"^[a-z0-9-]*$")
 
@@ -49,6 +55,34 @@ class Settings(BaseSettings):
     @property
     def admin_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.admin_origins.split(",") if origin.strip()]
+
+    def missing_r2_settings(self) -> list[str]:
+        values = {
+            "ISLAMMOB_R2_ENDPOINT": self.r2_endpoint,
+            "ISLAMMOB_R2_BUCKET": self.r2_bucket,
+            "ISLAMMOB_R2_ACCESS_KEY_ID": self.r2_access_key_id.get_secret_value(),
+            "ISLAMMOB_R2_SECRET_ACCESS_KEY": self.r2_secret_access_key.get_secret_value(),
+        }
+        return [name for name, value in values.items() if not value]
+
+    def _check_r2(self) -> None:
+        """The address and the bucket are checked also while the folder is in use: `copy-files` reads R2 then."""
+        if self.storage == "r2":
+            if missing := self.missing_r2_settings():
+                raise ValueError(f"ISLAMMOB_STORAGE=r2 also needs {', '.join(missing)}")
+            if self.database_url.startswith("sqlite:///"):
+                # SQLite is only for trying the server with made-up files. They must never reach a real bucket.
+                raise ValueError("ISLAMMOB_STORAGE=r2 needs PostgreSQL. To try the server, set ISLAMMOB_STORAGE=local")
+        for key in (self.r2_access_key_id, self.r2_secret_access_key):
+            if not re.fullmatch(r"[!-~]*", key.get_secret_value()):
+                raise ValueError("An R2 key holds no space, line break or special letter: copy it again")
+        # http only to a stand-in on this computer: otherwise the files would travel in the open.
+        stand_in = not self.on_host and re.fullmatch(r"http://(localhost|127\.0\.0\.1)(:[0-9]+)?", self.r2_endpoint)
+        if self.r2_endpoint and not (re.fullmatch(r"https://[^/\s?#@]+", self.r2_endpoint) or stand_in):
+            raise ValueError("ISLAMMOB_R2_ENDPOINT is an https:// address without a path or a last slash")
+        # A bucket name takes no "_", so the environments are told apart by "-dev" and "-test".
+        if self.r2_bucket and self.r2_bucket.endswith(("-dev", "-test")) == (self.environment == "production"):
+            raise ValueError("ISLAMMOB_R2_BUCKET ends in -dev or -test in development, and in neither in production")
 
     @model_validator(mode="after")
     def environments_stay_apart(self) -> "Settings":
@@ -94,6 +128,7 @@ class Settings(BaseSettings):
                 "ISLAMMOB_FILES_DIR is the full path of a folder (or begins with ~): ending in _dev or _test in "
                 "development, and in neither in production"
             )
+        self._check_r2()
         return self
 
 
