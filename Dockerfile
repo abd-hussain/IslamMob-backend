@@ -8,6 +8,9 @@ ENV ISLAMMOB_ENVIRONMENT=production \
     PYTHONUNBUFFERED=1
 
 WORKDIR /srv/islammob
+# Read page counts with the distribution's PDF tools, without a viewer.
+RUN apt-get update && apt-get install -y --no-install-recommends qpdf \
+    && rm -rf /var/lib/apt/lists/*
 # The server runs as its own user. A disk mounted at /data must belong to it (number 10001).
 RUN useradd --system --uid 10001 --no-create-home islammob \
     && mkdir -p /data/files && chown -R islammob /data

@@ -460,6 +460,10 @@ Decided by the founder: phones remove it and require the corrected copy.
 
 ### `GET /v1/admin/mushafs`
 
+Every admin copy response includes `pdf.page_count`, a positive whole number read from the PDF, including files stored before this change. The field is read-only and the public list is unchanged.
+
+A missing or damaged file, an unreadable count or a timeout gives `"page_count": null` on that copy. The list still loads. Reload to retry. A save, review, publish, hide or withdraw is saved before the PDF is read, so a slow file delays only the answer, never the change. Warn the reviewer when the count is unknown. This alone does not block a `passed` review. Never infer the count from the last surah or juz.
+
 No body. Every copy, withdrawn ones too, in `position` order. Each has the fields of a `mushafs` entry of the public list, and `preview_file` (`null` when `preview_url` is), `pdf_file`, `position`, `hidden`, `state`, `revision`, `review` (`null` until recorded), `published_at` (first publication; for an imported copy, the time of the import; `null` if never), `withdrawn_at`, `replaced_by` and `replacement_coming` (all three `null` unless withdrawn; a withdrawn copy can have `replaced_by: null`) and `updated_at`. This is **the copy object** that the routes below answer with. Page lists are shortened here.
 
 ```text
@@ -476,7 +480,7 @@ GET /v1/admin/mushafs
       "language": "ar",
       "riwayah": null,
       "preview_url": "https://api.example.org/v1/files/<sha256>.jpg",
-      "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"},
+      "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>", "page_count": 612},
       "preview_file": "<sha256>.jpg",
       "pdf_file": "<sha256>.pdf",
       "sorah_to_page_numbers": {"quranSorahName1": 1, "quranSorahName2": 2},
@@ -574,7 +578,7 @@ Answers 200 with the copy object (new `revision`):
   "language": "ar",
   "riwayah": "رواية حفص عن عاصم",
   "preview_url": "https://api.example.org/v1/files/<sha256>.jpg",
-  "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"},
+  "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>", "page_count": 612},
   "preview_file": "<sha256>.jpg",
   "pdf_file": "<sha256>.pdf",
   "sorah_to_page_numbers": {"quranSorahName1": 1, "quranSorahName2": 2},
@@ -627,7 +631,7 @@ Answers 200 with the copy object: `published`, `hidden: false`. A copy already p
   "language": "ar",
   "riwayah": "رواية حفص عن عاصم",
   "preview_url": "https://api.example.org/v1/files/<sha256>.jpg",
-  "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"},
+  "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>", "page_count": 612},
   "preview_file": "<sha256>.jpg",
   "pdf_file": "<sha256>.pdf",
   "sorah_to_page_numbers": {"quranSorahName1": 1, "quranSorahName2": 2},
@@ -694,7 +698,7 @@ Answers 200 with the copy object:
   "language": "ar",
   "riwayah": "رواية حفص عن عاصم",
   "preview_url": "https://api.example.org/v1/files/<sha256>.jpg",
-  "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"},
+  "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>", "page_count": 612},
   "preview_file": "<sha256>.jpg",
   "pdf_file": "<sha256>.pdf",
   "sorah_to_page_numbers": {"quranSorahName1": 1, "quranSorahName2": 2},
@@ -729,8 +733,10 @@ Errors: 401, 404, 409 it has been published.
 The body is the file itself (not a form), with `Content-Type` `application/pdf`, `image/jpeg`, `image/png` or `image/webp`. The server checks that the content begins as that type does (not that the whole file is sound: that is part of the reviewer's check). Size limit: `ISLAMMOB_MAX_UPLOAD_MB`, 500 if not set. The sign-in, the type and the announced size are checked before the body is read. Until the panel exists, a file can be uploaded on `/docs`. The answer:
 
 ```json
-{"name": "<sha256>.pdf", "url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"}
+{"name": "<sha256>.pdf", "url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>", "page_count": 612}
 ```
+
+Both new and repeated PDF uploads include `page_count` at the top level, with the same meaning as `pdf.page_count` above. A PDF with an unreadable count returns `null` and keeps its usual upload status. Image responses are unchanged.
 
 201 for a new file, 200 if the same file is already there (sending it again also repairs a lost or damaged one). Errors: 400 cut off, 401, 413, 415.
 

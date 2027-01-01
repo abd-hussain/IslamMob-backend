@@ -32,6 +32,8 @@ Run `import` before adding any copy by hand. It says what it could not take, and
 
 **Adding a Quran copy without the panel**, signed in the same way: upload the PDF and its preview picture with `POST /v1/admin/files`, save the copy with `PUT /v1/admin/mushafs/{id}`, record the Islamic Reviewer's result with `.../review`, then `.../publish`. The rules are in `docs/api.md`, section 5. Phones read `GET /v1/mushafs`.
 
+For PDF page counts the Mac uses its built-in PDFKit. On Linux the server needs `qpdf` (included in the container image). If the reader or file is unavailable, the panel receives a null count. Check the file and both page lists manually before recording a review.
+
 Uploaded files are kept outside the project, in `~/IslamMob-data/files_dev` (`ISLAMMOB_FILES_DIR`). `./scripts.sh backup` saves them together with the database.
 
 **Entering a Hijri month**. Read the country and authority ID from `GET /v1/hijri` (such as `JO` and `general-iftaa-department` on a new server). Once signed in, use `PUT /v1/admin/hijri/{country}/{authority}/months/{month}` with the Gregorian day the month starts. An example is `1448-09` and `{"starts_on": "2027-02-08"}`. Enter only what was announced. The rules are in `docs/api.md`, section 5.
