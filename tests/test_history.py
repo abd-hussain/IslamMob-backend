@@ -187,6 +187,36 @@ def test_every_kind_of_change_to_a_copy_is_kept(admin: TestClient) -> None:
     assert riwayah["mushaf"] == {**then, "riwayah": "رواية ورش عن نافع"}
 
 
+def test_a_replacement_is_kept_as_it_was_then(admin: TestClient) -> None:
+    published(admin, "old")
+    published(admin, "first", riwayah="رواية حفص عن عاصم")
+    published(admin, "second")
+    assert withdraw(admin, "old", "first").status_code == 200
+    assert withdraw(admin, "old", "second").status_code == 200
+    assert withdraw(admin, "old").status_code == 200  # no copy named, the fix is coming
+    assert withdraw(admin, "old", coming=False).status_code == 200
+
+    def replaced() -> list[dict]:
+        return [entry for entry in entries(admin) if entry["action"] in ("withdrawn", "replacement_changed")]
+
+    kept = replaced()
+    first = {"id": "first", "name": "Example Mushaf", "riwayah": "رواية حفص عن عاصم"}
+    second = {"id": "second", "name": "Example Mushaf", "riwayah": None}
+    assert [entry["replacement"] for entry in kept] == [
+        {"old": None, "new": first},
+        {"old": first, "new": second},
+        {"old": second, "new": None},
+        {"old": None, "new": None},
+    ]
+    assert all(entry["replacement"] is None for entry in entries(admin) if entry not in kept)
+
+    # A replacement's riwayah can still change while it is hidden. What was recorded stays.
+    assert hide(admin, "first").status_code == 200
+    relabelled = {**body(admin, "first"), "riwayah": "رواية ورش عن نافع"}
+    assert save(admin, "first", relabelled).status_code == 200
+    assert replaced() == kept
+
+
 def test_a_deleted_draft_keeps_what_it_was(admin: TestClient) -> None:
     assert save(admin, "abc", body(admin)).status_code == 201
     assert admin.delete(f"{ADMIN}/abc").status_code == 204
@@ -372,12 +402,14 @@ def test_a_restore_keeps_the_history_and_says_what_it_changed(
     assert found[-1]["restore"] == {
         "backup_made_at": NOW_TEXT,
         "mushafs": [
-            {"id": "abc", "name": "Example Mushaf", "riwayah": "رواية حفص عن عاصم", "old": "hidden",
-             "new": "published"},
-            {"id": "later", "name": "Example Mushaf", "riwayah": None, "old": "draft", "new": None},
+            {"id": "abc", "name": "Example Mushaf", "riwayah": "رواية حفص عن عاصم",
+             "changes": [{"field": "state", "old": "hidden", "new": "published"}], "replacement": None},
+            {"id": "later", "name": "Example Mushaf", "riwayah": None,
+             "changes": [{"field": "state", "old": "draft", "new": None}], "replacement": None},
         ],
         "hijri_months": [
-            {"country": "JO", "authority": "awqaf", "month": "1448-09", "old": "2027-02-08", "new": "2027-02-09"}
+            {"country": "JO", "authority": "awqaf", "month": "1448-09", **NAMES, "old": "2027-02-08",
+             "new": "2027-02-09"}
         ],
     }
     # The corrected date can be judged against what the restore put back.
@@ -404,11 +436,74 @@ def test_the_command_says_what_the_restore_changed(
     restore(monkeypatch, saved)
     assert (
         "Changed by this restore:\n"
-        "  Quran copy abc: hidden -> published\n"
-        "  Hijri JO/awqaf 1448-09: 2027-02-08 -> None\n"
+        "  Quran copy abc: state hidden -> published\n"
+        "  Hijri JO/awqaf 1448-09: 2027-02-08 -> not there\n"
     ) in capsys.readouterr().out
     restore(monkeypatch, saved)
-    assert "No Quran copy state or Hijri date changed.\n" in capsys.readouterr().out
+    assert "No Quran copy (state, review, riwayah, replacement) or Hijri date changed.\n" in capsys.readouterr().out
+
+
+def test_a_restore_lists_what_changed_while_the_state_did_not(
+    client: TestClient, admin: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    for copy in ("failed", "label", "gone", "first", "second"):
+        published(admin, copy)
+    assert hide(admin, "failed").status_code == 200
+    assert hide(admin, "label").status_code == 200
+    assert withdraw(admin, "gone", "first").status_code == 200
+    saved = backup.backup(str(tmp_path / "backups"))
+
+    assert review(admin, "failed", "failed").status_code == 200
+    relabelled = {**body(admin, "label"), "riwayah": "رواية ورش عن نافع"}
+    assert save(admin, "label", relabelled).status_code == 200
+    assert review(admin, "label").status_code == 200  # "passed" again, so only the riwayah differs
+    assert withdraw(admin, "gone", "second").status_code == 200
+    capsys.readouterr()
+
+    restore(monkeypatch, saved)
+    listed = {copy["id"]: copy for copy in entries(signed_in(client))[-1]["restore"]["mushafs"]}
+
+    assert set(listed) == {"failed", "label", "gone"}
+    assert listed["failed"]["changes"] == [{"field": "review_result", "old": "failed", "new": "passed"}]
+    assert listed["label"]["changes"] == [{"field": "riwayah", "old": "رواية ورش عن نافع", "new": None}]
+    assert listed["gone"]["changes"] == [{"field": "replaced_by", "old": "second", "new": "first"}]
+    assert listed["gone"]["replacement"] == {
+        "old": {"id": "second", "name": "Example Mushaf", "riwayah": None},
+        "new": {"id": "first", "name": "Example Mushaf", "riwayah": None},
+    }
+    assert listed["failed"]["replacement"] is listed["label"]["replacement"] is None
+    out = capsys.readouterr().out
+    assert "  Quran copy failed: review_result failed -> passed\n" in out
+    assert "  Quran copy label: riwayah رواية ورش عن نافع -> none\n" in out
+
+
+def test_a_restore_lists_a_changed_replacement_coming(
+    client: TestClient, admin: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published(admin, "abc")
+    assert withdraw(admin, "abc").status_code == 200
+    saved = backup.backup(str(tmp_path / "backups"))
+    assert withdraw(admin, "abc", coming=False).status_code == 200
+
+    restore(monkeypatch, saved)
+    [copy] = entries(signed_in(client))[-1]["restore"]["mushafs"]
+    assert copy["changes"] == [{"field": "replacement_coming", "old": False, "new": True}]
+    assert copy["changes"][0]["new"] is True  # a boolean, not 1
+    assert copy["replacement"] == {"old": None, "new": None}
+
+
+def test_a_restored_month_names_an_authority_the_restore_removed(
+    client: TestClient, admin: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved = backup.backup(str(tmp_path / "backups"))
+    assert admin.put(JORDAN, json=NAMES).status_code == 201
+    assert admin.put(f"{JORDAN}/months/1448-09", json={"starts_on": "2027-02-09"}).status_code == 201
+
+    restore(monkeypatch, saved)
+    assert entries(signed_in(client))[-1]["restore"]["hijri_months"] == [
+        {"country": "JO", "authority": "awqaf", "month": "1448-09", **NAMES, "old": "2027-02-09", "new": None}
+    ]
 
 
 def test_a_save_that_arrives_during_a_restore_waits_and_is_kept(
@@ -454,7 +549,10 @@ def test_a_restore_into_an_empty_database_brings_the_history_of_the_backup(
     found = entries(after)
     assert found[:-1] == held
     assert found[-1]["restore"]["mushafs"] == [
-        {"id": "abc", "name": "Example Mushaf", "riwayah": None, "old": None, "new": "published"}
+        {"id": "abc", "name": "Example Mushaf", "riwayah": None, "replacement": None, "changes": [
+            {"field": "state", "old": None, "new": "published"},
+            {"field": "review_result", "old": None, "new": "passed"},
+        ]}
     ]
     assert seen(after)["started_at"] == started
 

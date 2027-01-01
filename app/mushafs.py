@@ -385,8 +385,7 @@ def _record(db: Database, action: str, before: Any, after: Any, **more: Any) -> 
     if not changes and action != "reviewed":
         return None
     row = before if after is None else after
-    copy = {"id": row["id"], "name": row["name"], "riwayah": row["riwayah"]}
-    return history.write(db, "mushaf", action, mushaf=copy, changes=changes, **more)
+    return history.write(db, "mushaf", action, mushaf=history.copy_then(row), changes=changes, **more)
 
 
 def _page_warnings(pages: int | None, row: Any) -> list[str]:
@@ -584,7 +583,10 @@ def withdraw_mushaf(id: str, withdraw: Withdraw) -> Copy:
                 replacement_coming=withdraw.replacement_coming,
             )
         saved = _read_back(db, id)
-        _record(db, "withdrawn" if row["withdrawn_at"] is None else "replacement_changed", row, saved[0])
+        # Named now: a replacement's riwayah can still change later, while it is hidden.
+        replacement = {"old": history.replacement_of(row, rows), "new": history.replacement_of(saved[0], rows)}
+        action = "withdrawn" if row["withdrawn_at"] is None else "replacement_changed"
+        _record(db, action, row, saved[0], replacement=replacement)
     return _answer_at_once(*saved)
 
 

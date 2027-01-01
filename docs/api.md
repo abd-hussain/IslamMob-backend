@@ -888,13 +888,37 @@ The values below are made up.
   "older": null,
   "entries": [
     {
+      "id": 5, "at": "2027-01-06T09:00:00Z", "kind": "mushaf", "action": "withdrawn",
+      "platform": null,
+      "mushaf": {"id": "wrong_mushaf", "name": "Example Mushaf", "riwayah": "رواية حفص عن عاصم"},
+      "country": null, "authority": null, "month": null, "name_ar": null, "name_en": null,
+      "changes": [
+        {"field": "state", "old": "published", "new": "withdrawn"},
+        {"field": "replaced_by", "old": null, "new": "example_mushaf"},
+        {"field": "replacement_coming", "old": null, "new": true}
+      ],
+      "replacement": {
+        "old": null,
+        "new": {"id": "example_mushaf", "name": "Example Mushaf", "riwayah": "رواية حفص عن عاصم"}
+      },
+      "review": null, "restore": null,
+      "current": null
+    },
+    {
       "id": 4, "at": "2027-01-05T10:00:00Z", "kind": "restore", "action": "restored",
       "platform": null, "mushaf": null, "country": null, "authority": null, "month": null, "name_ar": null, "name_en": null,
-      "changes": [], "review": null,
+      "changes": [], "replacement": null, "review": null,
       "restore": {
         "backup_made_at": "2027-01-04T20:00:00Z",
-        "mushafs": [{"id": "example_mushaf", "name": "Example Mushaf", "riwayah": "رواية حفص عن عاصم", "old": "hidden", "new": "published"}],
-        "hijri_months": [{"country": "IQ", "authority": "example_a", "month": "1448-09", "old": "2027-02-08", "new": null}]
+        "mushafs": [{
+          "id": "old_mushaf", "name": "Example Mushaf", "riwayah": "رواية حفص عن عاصم",
+          "changes": [{"field": "replaced_by", "old": "example_mushaf", "new": "other_mushaf"}],
+          "replacement": {
+            "old": {"id": "example_mushaf", "name": "Example Mushaf", "riwayah": "رواية حفص عن عاصم"},
+            "new": {"id": "other_mushaf", "name": "Other Mushaf", "riwayah": null}
+          }
+        }],
+        "hijri_months": [{"country": "IQ", "authority": "example_a", "month": "1448-09", "name_ar": "جهة للمثال", "name_en": "Example authority", "old": "2027-02-08", "new": null}]
       },
       "current": null
     },
@@ -909,6 +933,7 @@ The values below are made up.
         {"field": "review_date", "old": null, "new": "2027-01-04"},
         {"field": "review_note", "old": null, "new": ""}
       ],
+      "replacement": null,
       "review": {"result": "passed", "date": "2027-01-04", "note": "", "warnings": ["page_count_unknown"], "no_page_missing_or_repeated": true},
       "restore": null,
       "current": null
@@ -918,14 +943,14 @@ The values below are made up.
       "platform": null, "mushaf": null,
       "country": "IQ", "authority": "example_a", "month": "1448-09", "name_ar": "جهة للمثال", "name_en": "Example authority",
       "changes": [{"field": "starts_on", "old": "2027-02-09", "new": "2027-02-08"}],
-      "review": null, "restore": null,
+      "replacement": null, "review": null, "restore": null,
       "current": {"authority_exists": true, "starts_on": "2027-02-08"}
     },
     {
       "id": 1, "at": "2027-01-02T09:30:00Z", "kind": "app_settings", "action": "saved",
       "platform": "ios", "mushaf": null, "country": null, "authority": null, "month": null, "name_ar": null, "name_en": null,
       "changes": [{"field": "latest_version", "old": "2.1.0", "new": "3.0.0"}],
-      "review": null, "restore": null,
+      "replacement": null, "review": null, "restore": null,
       "current": {"latest_version": "3.0.0", "min_supported_version": "2.1.0", "corrects_prayer_times": false}
     }
   ]
@@ -951,7 +976,11 @@ The values below are made up.
 - `warnings`: what the server found about the start pages. `page_count_unknown` (the PDF's pages could not be counted) or `start_page_past_end` (possible only with `failed`). `[]`: none. `null`: not determined, only if the server stopped right after saving a `failed` review.
 - `no_page_missing_or_repeated`: the tick as sent, `null` if the panel sent none.
 
-**`restore`** (only for `restored`): `backup_made_at`; `mushafs`, every copy whose state the restore changed, from `old` to `new`, `null` meaning the server did not have it; `hijri_months`, every date it changed, the same way. The panel shows both lists in full: this is how a copy that is shown again does not go unnoticed. Into a new database everything in the backup appears as new.
+**`replacement`** (only for `withdrawn` and `replacement_changed`, otherwise `null`): `old` and `new`, the replacement copy before and after, each with `id`, `name` and `riwayah` **at that moment**; `null` inside means no copy was named. The panel shows these, not the bare ids of `replaced_by`.
+
+**`restore`** (only for `restored`): `backup_made_at` and two lists. The panel shows both in full: this is how a copy that is shown again does not go unnoticed. Into a new database everything in the backup appears as new.
+- `mushafs`: every copy where the restore changed `state`, `review_result`, `riwayah`, `replaced_by` or `replacement_coming`, also when its state stayed the same. Each has `id`, `name` and `riwayah` (after the restore; as before it for a copy that is gone), `changes` (only those of the five that differ, shaped as above; for `state`, `null` means the server did not have the copy) and `replacement` (as above when `replaced_by` or `replacement_coming` changed, otherwise `null`). Other fields, such as the name or a draft's files, are not listed.
+- `hijri_months`: every date the restore changed, with `country`, `authority`, `month`, the authority's `name_ar` and `name_en` (after the restore; as before it if the restore removed the authority), and `old` and `new` (`null`: no date saved).
 
 **`current`: can an old value be used again?** It is what is saved **now**, not at the time of the entry.
 - `app_settings`: the platform's three values, or `null` if it has none. Send the normal `PUT` with these three, with the old value put in the place of the one to use again. A higher minimum still needs `confirm_min_supported_version`, and a minimum above the latest is still refused.

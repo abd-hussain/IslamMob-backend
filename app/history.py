@@ -40,6 +40,17 @@ def differences(before: Mapping[str, Any] | None, after: Mapping[str, Any] | Non
     ]
 
 
+def copy_then(row: Any) -> dict[str, Any]:
+    """What names a Quran copy in an entry, as it is at this moment."""
+    row = dict(row)
+    return {"id": row["id"], "name": row["name"], "riwayah": row.get("riwayah")}  # an old backup has no riwayah
+
+
+def replacement_of(row: Any, copies: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The copy that `row` names as its replacement, as it is among `copies`. None: it names none."""
+    return copy_then(copies[row["replaced_by"]]) if row and row["replaced_by"] else None
+
+
 def write(db: Database, kind: str, action: str, **entry: Any) -> str:
     """Adds one entry, and gives its uid."""
     db.execute("UPDATE history_state SET last_id = last_id + 1")
@@ -113,15 +124,24 @@ class ReviewThen(BaseModel):
     no_page_missing_or_repeated: bool | None
 
 
+class ReplacementThen(BaseModel):
+    """The replacement before and after, each as it was at that moment. None: no copy named."""
+
+    old: CopyThen | None
+    new: CopyThen | None
+
+
 class CopyRestored(CopyThen):
-    old: str | None
-    new: str | None
+    changes: list[Change]
+    replacement: ReplacementThen | None
 
 
 class MonthRestored(BaseModel):
     country: str
     authority: str
     month: str
+    name_ar: str
+    name_en: str
     old: str | None
     new: str | None
 
@@ -156,6 +176,7 @@ class Entry(BaseModel):
     name_ar: str | None = None
     name_en: str | None = None
     changes: list[Change] = []
+    replacement: ReplacementThen | None = None
     review: ReviewThen | None = None
     restore: Restored | None = None
     current: CurrentSettings | CurrentMonth | None = None

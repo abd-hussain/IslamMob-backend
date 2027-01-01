@@ -297,8 +297,22 @@ def _authorities_undone(now: Data, saved: Data) -> list[str]:
     ]
 
 
+def _safety(copy: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What decides whether a Quran copy is shown, removed or replaced, and how it is labelled."""
+    if copy is None:
+        return None
+    coming = copy["replacement_coming"]
+    return {
+        "state": mushafs.state_of(copy),
+        "review_result": copy["review_result"],
+        "riwayah": copy.get("riwayah"),
+        "replaced_by": copy["replaced_by"],
+        "replacement_coming": None if coming is None else bool(coming),  # SQLite keeps 0 and 1
+    }
+
+
 def _restored(now: Data, saved: Data, created_at: str) -> dict[str, Any]:
-    """For the history: every Quran copy whose state, and every Hijri date, that the restore changed."""
+    """For the history: every Quran copy and every Hijri date that the restore changed."""
 
     def copies(data: Data) -> dict[str, dict[str, Any]]:
         return {copy["id"]: copy for copy in data.get("mushafs", [])}
@@ -307,41 +321,64 @@ def _restored(now: Data, saved: Data, created_at: str) -> dict[str, Any]:
         rows = data.get("hijri_months", [])
         return {(row["country"], row["authority"], row["month"]): row["starts_on"] for row in rows}
 
+    def names(data: Data) -> dict[tuple[str, str], dict[str, str]]:
+        rows = data.get("hijri_authorities", [])
+        return {(row["country"], row["id"]): {key: row[key] for key in ("name_ar", "name_en")} for row in rows}
+
     copies_before, copies_after = copies(now), copies(saved)
-    states = []
+    changed = []
     for mushaf_id in sorted(copies_before.keys() | copies_after.keys()):
-        old, new = (
-            mushafs.state_of(found[mushaf_id]) if mushaf_id in found else None
-            for found in (copies_before, copies_after)
-        )
-        if old != new:
-            copy = copies_after.get(mushaf_id) or copies_before[mushaf_id]
-            states.append(
-                {"id": mushaf_id, "name": copy["name"], "riwayah": copy.get("riwayah"), "old": old, "new": new}
-            )
+        old, new = copies_before.get(mushaf_id), copies_after.get(mushaf_id)
+        changes = history.differences(_safety(old), _safety(new))
+        if not changes:
+            continue
+        replacement = None
+        if {"replaced_by", "replacement_coming"} & {change["field"] for change in changes}:
+            replacement = {
+                "old": history.replacement_of(old, copies_before),
+                "new": history.replacement_of(new, copies_after),
+            }
+        changed.append({**history.copy_then(new or old), "changes": changes, "replacement": replacement})
+
     months_before, months_after = months(now), months(saved)
+    named = {**names(now), **names(saved)}  # as after the restore; as before for an authority it removed
     dates = [
         {
             "country": country,
             "authority": authority,
             "month": month,
+            **named[country, authority],
             "old": months_before.get((country, authority, month)),
             "new": months_after.get((country, authority, month)),
         }
         for country, authority, month in sorted(months_before.keys() | months_after.keys())
         if months_before.get((country, authority, month)) != months_after.get((country, authority, month))
     ]
-    return {"backup_made_at": created_at, "mushafs": states, "hijri_months": dates}
+    return {"backup_made_at": created_at, "mushafs": changed, "hijri_months": dates}
+
+
+def _said(field: str, value: Any) -> Any:
+    if value is not None:
+        return value
+    return "not there" if field in ("state", "starts_on") else "none"
 
 
 def _say_what_changed(restored: dict[str, Any]) -> None:
-    """The same lists as the history's entry, for whoever ran the command. None: the server did not have it."""
-    lines = [f"  Quran copy {copy['id']}: {copy['old']} -> {copy['new']}" for copy in restored["mushafs"]]
+    """The same lists as the history's entry, for whoever ran the command."""
+    lines = []
+    for copy in restored["mushafs"]:
+        changes = ", ".join(
+            f"{change['field']} {_said(change['field'], change['old'])} -> {_said(change['field'], change['new'])}"
+            for change in copy["changes"]
+        )
+        lines.append(f"  Quran copy {copy['id']}: {changes}")
     lines += [
-        f"  Hijri {month['country']}/{month['authority']} {month['month']}: {month['old']} -> {month['new']}"
+        f"  Hijri {month['country']}/{month['authority']} {month['month']}: "
+        f"{_said('starts_on', month['old'])} -> {_said('starts_on', month['new'])}"
         for month in restored["hijri_months"]
     ]
-    print("\n".join(["Changed by this restore:", *lines] if lines else ["No Quran copy state or Hijri date changed."]))
+    unchanged = "No Quran copy (state, review, riwayah, replacement) or Hijri date changed."
+    print("\n".join(["Changed by this restore:", *lines] if lines else [unchanged]))
 
 
 def _files_on_server() -> set[str]:
