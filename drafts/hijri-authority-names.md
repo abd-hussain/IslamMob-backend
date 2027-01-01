@@ -5,8 +5,10 @@ The Islamic Reviewer's table of 30 December 2026, as recorded in
 `IslamMob-admin/test/hijri_test.dart`. Keep the spelling and IDs exactly as shown.
 
 Migration `007` adds the 17 complete rows across 15 countries, with no month dates.
-An empty English cell means the name is unconfirmed. Leave Bahrain, Mauritania
-and Sudan out until the founder decides. Only Iraq and Lebanon offer a choice.
+An empty English cell means the exact words are not recorded here. On 30 December
+2026 the founder chose the Reviewer's plain translations for Bahrain, Mauritania
+and Sudan. Leave these three out until the Reviewer writes the words into this
+table. Only Iraq and Lebanon offer a choice.
 
 | Country | ID | Arabic | English |
 |---|---|---|---|
