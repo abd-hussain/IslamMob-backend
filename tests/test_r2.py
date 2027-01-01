@@ -398,7 +398,7 @@ def test_a_start_past_the_end_is_refused_also_when_r2_does_not_answer(
             monkeypatch.setattr(storage, "TIMEOUT", 60)  # the question must not wait as long as a download
         started = time.monotonic()
         answer = passed(admin)
-    assert (answer.status_code, answer.json()["detail"]) == (409, PAST_THE_END)
+    assert (answer.status_code, answer.json()["detail"]) == (409, f"{PAST_THE_END}: surah 114 starts on page 3")
     assert time.monotonic() - started < 20
     with connect() as db:
         assert all_rows(db)["abc"]["review_result"] is None
