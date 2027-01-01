@@ -127,21 +127,44 @@ def _pages_note(name: str) -> Path:
     return settings.files_path / f".pages-{name}"
 
 
+def _noted_pages(name: str) -> int | None:
+    """The saved count. 0: the pages could not be counted. None: nothing usable is saved."""
+    try:
+        note = _pages_note(name).read_bytes()
+    except OSError:
+        return None
+    return int(note) if re.fullmatch(rb"[0-9]{1,10}", note) else None
+
+
 def _note_pages(path: Path, name: str, size: int) -> None:
-    """Counts the pages of a copy that is on the disk now, so that it need not be downloaded for that."""
+    """Counts the pages of a copy that is on the disk now, so that it need not be downloaded for that.
+
+    "Could not be counted" is saved too, as 0. Uploading the same file again counts it again.
+    """
+    pages = 0
     try:
         if _ends_like_a_pdf(path, size):
-            _pages_note(name).write_text(str(_read_pages(path)))
+            pages = _read_pages(path)
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
+    new = None
+    try:
+        # Written aside and renamed, so that nobody ever reads half a number.
+        handle, new = tempfile.mkstemp(dir=settings.files_path, prefix=".upload-")
+        with os.fdopen(handle, "w") as file:
+            file.write(str(pages))
+        os.replace(new, _pages_note(name))
+    except OSError:  # only the note is lost: the file is fetched and counted again later
+        if new:
+            Path(new).unlink(missing_ok=True)
 
 
 def _count_pages_in_r2(name: str, size: int) -> int | None:
     store = storage.R2()
     if store.size(name) != size:
         return None
-    note = _pages_note(name)
-    if not note.is_file():  # a new server or disk: the file is fetched once
+    pages = _noted_pages(name)
+    if pages is None:  # a new server or disk: the file is fetched once
         settings.files_path.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=settings.files_path, prefix=".upload-") as folder:
             copy = Path(folder) / name
@@ -151,16 +174,23 @@ def _count_pages_in_r2(name: str, size: int) -> int | None:
                 if hashlib.file_digest(file, "sha256").hexdigest() != name.split(".")[0]:
                     return None
             _note_pages(copy, name, size)
-    return int(note.read_text())  # no note: the pages could not be counted
+        pages = _noted_pages(name)
+    return pages or None
 
 
-def page_count(name: str, size: int) -> int | None:
-    """Read even an old upload without a database change. A bad file must not break the admin list."""
+def page_count(name: str, size: int, note_if_no_answer: bool = False) -> int | None:
+    """Read even an old upload without a database change. A bad file must not break the admin list.
+
+    `note_if_no_answer`: when R2 does not answer, give the saved count (for the check of a "passed" review).
+    """
     if not NAME.fullmatch(name) or not name.endswith(".pdf"):
         return None
     try:
         if settings.storage == "r2":
-            return _count_pages_in_r2(name, size)
+            try:
+                return _count_pages_in_r2(name, size)
+            except storage.Unavailable:
+                return (_noted_pages(name) or None) if note_if_no_answer else None
         path = (settings.files_path / name).absolute()
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_size != size:
@@ -170,6 +200,13 @@ def page_count(name: str, size: int) -> int | None:
         return _count_pages(path, info.st_ino, info.st_ctime_ns)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+def page_count_without_r2(name: str, size: int) -> int | None:
+    """For answers that must never wait for R2: there only the saved count is read. The folder is read as usual."""
+    if settings.storage == "r2":
+        return _noted_pages(name) or None
+    return page_count(name, size)
 
 
 def page_counts(pdfs: dict[str, int]) -> dict[str, int | None]:

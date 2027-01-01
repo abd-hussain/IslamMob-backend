@@ -3,6 +3,9 @@
 import hashlib
 import os
 import shutil
+import socket
+import subprocess
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,13 +17,18 @@ from pydantic import SecretStr
 
 from app import backup, files, manage, storage
 from app.auth import create_admin
+from app.db import connect
+from app.mushafs import all_rows
 from app.settings import Settings, settings
 from tests import r2_stand_in
 from tests.conftest import EMAIL, PASSWORD, TEST_DATABASE
 from tests.listening import server
 from tests.test_backup import answer_with, delete_everything, phrase, publish, rows
 from tests.test_files import PDF, name_of, upload
+from tests.test_mushafs import ADMIN, TODAY, copy_of, review, save
+from tests.test_mushafs import publish as publish_now
 from tests.test_pdf_pages import two_pages
+from tests.test_start_pages import PAST_THE_END, two_page_copy
 
 PNG = b"\x89PNG\r\n\x1a\npng"
 
@@ -89,7 +97,7 @@ def test_an_upload_goes_to_r2_and_phones_read_it_from_this_server(
     name = name_of(PDF)
     assert answer.json()["url"] == f"http://localhost:8000/v1/files/{name}"  # never an address of Cloudflare
     assert r2.objects == {name: PDF} and r2.types == {name: "application/pdf"}
-    assert kept_in_the_folder() == []
+    assert kept_in_the_folder() == [f".pages-{name}"]  # only its page note: the file itself is not kept here
 
     got = client.get(f"/v1/files/{name}")
     assert got.status_code == 200 and got.content == PDF
@@ -288,6 +296,131 @@ def test_pages_are_counted_from_the_upload_and_after_a_new_disk_from_r2(
     assert kept_in_the_folder() == [f".pages-{name}"]
     r2.objects.clear()
     assert files.page_count(name, len(content)) is None  # a missing file has no count
+
+
+def a_new_disk() -> None:
+    shutil.rmtree(settings.files_path)
+
+
+@pytest.mark.parametrize("content", [b"%PDF-1.4\n/Count 500\n%%EOF", b"%PDF-1.4\ncut short"])
+def test_a_pdf_that_cannot_be_counted_is_fetched_once(
+    admin: TestClient, r2: r2_stand_in.StandIn, content: bytes
+) -> None:
+    name = name_of(content)
+    r2.requests.clear()
+    assert upload(admin, content).json()["page_count"] is None
+    assert ("GET", name) not in r2.requests  # noted at the upload, as a count is
+
+    a_new_disk()
+    for _ in range(3):
+        assert files.page_count(name, len(content)) is None
+    assert r2.requests.count(("GET", name)) == 1
+    assert kept_in_the_folder() == [f".pages-{name}"]
+
+
+def test_uploading_the_file_again_counts_it_again(
+    admin: TestClient, r2: r2_stand_in.StandIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def too_slow(*args, **kwargs):
+        raise subprocess.TimeoutExpired("reader", 10)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "check_output", too_slow)
+        assert upload(admin, two_pages()).json()["page_count"] is None
+    assert files.page_count(name_of(two_pages()), len(two_pages())) is None
+    assert upload(admin, two_pages()).json()["page_count"] == 2
+
+
+def test_the_note_is_saved_in_one_step(
+    admin: TestClient, r2: r2_stand_in.StandIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = two_pages()
+    name = name_of(content)
+    note = settings.files_path / f".pages-{name}"
+    real, renamed = os.replace, []
+
+    def broken(source, target) -> None:
+        if Path(target) == note:
+            renamed.append(Path(source).read_text())  # the whole number is there before it gets the name
+            raise OSError("disk trouble")
+        real(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(files.os, "replace", broken)
+        assert upload(admin, content).status_code == 201
+    assert set(renamed) == {"2"} and kept_in_the_folder() == []  # no note, and nothing left behind
+
+    for half in (b"", b"\xff"):  # what a crash could leave is not taken for "cannot be counted"
+        note.write_bytes(half)
+        assert files.page_count(name, len(content)) == 2 and note.read_text() == "2"
+
+
+@pytest.mark.parametrize("disk_is_new", [False, True])
+def test_hide_and_withdraw_answer_without_asking_r2(
+    admin: TestClient, r2: r2_stand_in.StandIn, disk_is_new: bool
+) -> None:
+    assert save(admin, "abc", two_page_copy(admin)).status_code == 201
+    assert review(admin, "abc").status_code == 200 and publish_now(admin, "abc").status_code == 200
+    revision = copy_of(admin, "abc")["revision"]
+    if disk_is_new:  # no saved count: the answer says "unknown" and does not fetch the file for it
+        a_new_disk()
+    pages = None if disk_is_new else 2
+    r2.requests.clear()
+
+    hidden = admin.post(f"{ADMIN}/abc/hide")
+    assert (hidden.status_code, hidden.json()["pdf"]["page_count"]) == (200, pages)
+    body = {"revision": revision + 1, "confirm_id": "abc", "replaced_by": None, "replacement_coming": True}
+    gone = admin.post(f"{ADMIN}/abc/withdraw", json=body)
+    assert (gone.status_code, gone.json()["pdf"]["page_count"]) == (200, pages)
+    assert r2.requests == []
+
+
+# A "passed" review while R2 does not answer
+
+
+def passed(admin: TestClient) -> httpx.Response:
+    return admin.post(f"{ADMIN}/abc/review", json={"revision": 1, "result": "passed", "date": TODAY})
+
+
+@pytest.mark.parametrize("trouble", ["refuses", "unreachable", "silent"])
+def test_a_start_past_the_end_is_refused_also_when_r2_does_not_answer(
+    admin: TestClient, r2: r2_stand_in.StandIn, monkeypatch: pytest.MonkeyPatch, trouble: str
+) -> None:
+    assert save(admin, "abc", two_page_copy(admin, sorah=3)).status_code == 201
+    with socket.create_server(("127.0.0.1", 0)) as silent:  # takes the connection and never says a word
+        if trouble == "refuses":
+            r2.break_with = (500, "InternalError")
+        elif trouble == "unreachable":
+            monkeypatch.setattr(settings, "r2_endpoint", "http://127.0.0.1:1")
+        else:
+            monkeypatch.setattr(settings, "r2_endpoint", f"http://127.0.0.1:{silent.getsockname()[1]}")
+            monkeypatch.setattr(storage, "HEAD_TIMEOUT", 0.2)
+            monkeypatch.setattr(storage, "TIMEOUT", 60)  # the question must not wait as long as a download
+        started = time.monotonic()
+        answer = passed(admin)
+    assert (answer.status_code, answer.json()["detail"]) == (409, PAST_THE_END)
+    assert time.monotonic() - started < 20
+    with connect() as db:
+        assert all_rows(db)["abc"]["review_result"] is None
+
+
+def test_a_good_copy_passes_with_the_saved_count_when_r2_does_not_answer(
+    admin: TestClient, r2: r2_stand_in.StandIn
+) -> None:
+    assert save(admin, "abc", two_page_copy(admin)).status_code == 201
+    r2.break_with = (503, "SlowDown")
+    r2.requests.clear()
+    answer = passed(admin)
+    assert (answer.status_code, answer.json()["state"], answer.json()["pdf"]["page_count"]) == (200, "checked", 2)
+    assert len(r2.requests) == 1  # asked once: the answer does not wait for R2 a second time
+
+
+def test_a_file_missing_from_r2_has_no_count_whatever_was_saved(admin: TestClient, r2: r2_stand_in.StandIn) -> None:
+    content = two_page_copy(admin, sorah=3)
+    assert save(admin, "abc", content).status_code == 201
+    del r2.objects[content["pdf_file"]]
+    answer = passed(admin)  # the founder's rule: pages that cannot be counted do not block, the panel warns
+    assert (answer.status_code, answer.json()["pdf"]["page_count"]) == (200, None)
 
 
 # Moving the files

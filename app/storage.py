@@ -25,6 +25,7 @@ from app.settings import settings
 CHUNK = 256 * 1024
 CONNECT_TIMEOUT = 5  # When R2 cannot be reached, requests must not pile up behind it.
 TIMEOUT = 30  # seconds without any data
+HEAD_TIMEOUT = 10  # "Is the file there?" has a short answer, and the panel gives up after 30 seconds.
 EMPTY = hashlib.sha256(b"").hexdigest()
 
 
@@ -216,7 +217,7 @@ class R2:
         try:
             connection = kind(endpoint.netloc, timeout=CONNECT_TIMEOUT)
             connection.connect()
-            connection.sock.settimeout(TIMEOUT)
+            connection.sock.settimeout(HEAD_TIMEOUT if method == "HEAD" else TIMEOUT)
             connection.request(method, target, body=body, headers=signed)
             return connection, connection.getresponse()
         # ValueError too: Python's own text for an unusable address or header quotes it, signature and all.

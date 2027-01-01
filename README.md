@@ -71,6 +71,7 @@ Use a newer backup if there is one. If there is none, restore into a new databas
 
 1. Turn off any tunnel or forwarding to this server. `./scripts.sh start` by itself listens only on this Mac.
 2. Start the server, sign in at http://localhost:8000/docs (press **Authorize**, as above), run `GET /v1/admin/mushafs` and keep the answer in a file: it has what you need below. Stop the server.
+   - With the files in Cloudflare R2 (`ISLAMMOB_STORAGE=r2`), now run `ISLAMMOB_STORAGE=local ./scripts.sh copy-files`, **before** step 3, while `.env` still names the old database. It brings the files into the files folder, where step 5 looks for them. Read any `NOT copied` line.
 3. In `.env`, change the database name in `ISLAMMOB_DATABASE_URL` to one that does not exist yet and ends in `_dev`, such as `islammob_restored_dev` (without that line: `postgresql://postgres@localhost:5432/islammob_restored_dev`). The old database stays as it is.
 4. `./scripts.sh restore <folder of backup>`, and type the words it asks for.
 5. `./scripts.sh start`, sign in, and **at once** withdraw every copy the refusal named, with `POST /v1/admin/mushafs/{id}/withdraw` (`confirm_id` is the id again; `replaced_by` and `replacement_coming` as before; a replacement must be published first). The `revision` to send is in `GET /v1/admin/mushafs`, and in the answer to each step.

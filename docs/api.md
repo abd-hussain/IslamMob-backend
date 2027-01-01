@@ -466,6 +466,11 @@ Every admin copy response includes `pdf.page_count`, a positive whole number rea
 
 A missing or damaged file, an unreadable count or a timeout gives `"page_count": null` on that copy. The list still loads. Reload to retry. A save, review, publish, hide or withdraw is saved before the PDF is read, so a slow file delays only the answer, never the change. Warn the reviewer when the count is unknown. This alone does not block a `passed` review. Never infer the count from the last surah or juz.
 
+**With the files in Cloudflare R2** (section 6) the fields are the same, and:
+- the answers of `hide` and `withdraw` never ask R2: they give the count the server has saved, or `null`;
+- when R2 does not answer, a `passed` review uses the saved count, so a start page past the end is still refused. A file that R2 says it does not have gives `null`;
+- a PDF that could not be counted stays `null`, also after a reload: upload the same file again to count it again.
+
 No body. Every copy, withdrawn ones too, in `position` order. Each has the fields of a `mushafs` entry of the public list, and `preview_file` (`null` when `preview_url` is), `pdf_file`, `position`, `hidden`, `state`, `revision`, `review` (`null` until recorded), `published_at` (first publication; for an imported copy, the time of the import; `null` if never), `withdrawn_at`, `replaced_by` and `replacement_coming` (all three `null` unless withdrawn; a withdrawn copy can have `replaced_by: null`) and `updated_at`. This is **the copy object** that the routes below answer with. Page lists are shortened here.
 
 **Except a `passed` review,** which the sentence above about saving first does not cover: it reads the PDF **before** saving, to check the start pages, so a slow file can delay that change (see `POST /v1/admin/mushafs/{id}/review`). Every other change, a `failed` review too, is saved first.
