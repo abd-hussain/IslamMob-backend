@@ -171,8 +171,9 @@ def test_the_images_command_starts_a_production_server(live_database: str, tmp_p
 
 
 def test_the_health_check_of_the_image_asks_the_server() -> None:
-    [command] = re.findall(r"^HEALTHCHECK .* CMD (\[.*\])$", DOCKERFILE, re.MULTILINE)
+    command, fly_check = re.findall(r"^HEALTHCHECK .* CMD (\[.*\])$", DOCKERFILE, re.MULTILINE)
     assert json.loads(command) == ["python", "-m", "app.serve", "--check"]
+    assert json.loads(fly_check) == ["python", "-I", "-S", "/srv/islammob/app/volume.py", "--check"]
 
 
 @pytest.mark.parametrize(

@@ -9,7 +9,7 @@
 | **High.** A stranger's 5 wrong passwords blocked the founder's sign-in, again every 15 minutes | 5 per address, 50 for all together. The address is held in memory only. Only two passwords are checked at once, so the higher total cannot use up the memory |
 | **Medium.** `/docs` and the list of routes would be open in production, and `/docs` loads another company's script | Local development only. The [tester template](fly.md) disables them too |
 | **Low.** An added last `/` redirected to whatever host name the caller sent, as `http` behind a proxy | 404, no redirect |
-| **Low.** No security headers; the server said which program it runs | `nosniff` always, `Strict-Transport-Security` in production, no `Server` header |
+| **Low.** No security headers; the server said which program it runs | `nosniff` always, `Strict-Transport-Security` on a host, no `Server` header |
 | **Low.** Only `.env` was kept out of git | Every `.env.*` too, except the example |
 | Nothing looked for known problems in the packages | `./scripts.sh check` (and so GitHub) runs pip-audit. It found none on 29 December |
 
@@ -32,14 +32,15 @@ The first routes where anybody can write to the database (`docs/api.md`, section
 
 1. **HTTPS.** The server itself speaks plain `http`. The host or a proxy must add HTTPS.
 2. **Production start: built** (`Dockerfile`, `python -m app.serve`, `docs/hosting.md`): no restart on code changes, no `Server` header, no request log. Never run `./scripts.sh start` on a host. Serve it at the root of its own address (not under a sub-path).
-3. **The proxy must pass on the visitor's address.** uvicorn believes `X-Forwarded-For` only from `127.0.0.1`. For a proxy elsewhere, set `FORWARDED_ALLOW_IPS` to its address, as a real environment variable (`.env` does not work for it). Without this, every visitor looks the same and a stranger can block sign-in again. Never set `*` unless the proxy replaces the header.
+3. **The proxy must pass on the visitor's address.** uvicorn believes `X-Forwarded-For` only from `127.0.0.1`. For a proxy elsewhere, set `FORWARDED_ALLOW_IPS` to its address, as a real environment variable (`.env` does not work for it). Without this, every visitor looks the same and a stranger can block sign-in again. A tester server (`ISLAMMOB_HOSTED=true`) refuses to start without it, or with `*`. In production never set `*` unless the proxy replaces the header. Whether the value is right shows only behind the real proxy: [step 7 for Fly](fly.md#steps-for-the-founder).
 
 **Medium**
 
 4. **One password is the only lock** on the admin routes, which can force an update and publish Quran files. A second step is the founder's decision. Until then: a long random password, made only for production.
 5. **Sign-in can still be blocked** by somebody with 10 or more addresses (50 tries). People already signed in stay. `create-admin` on the server ends the wait.
 6. **No limit on how often the other routes are called**, or on slow senders. A flood can stop the server, and the apps then use what they saved (`docs/api.md`, section 7). The proxy needs limits and time-outs.
-7. **Database:** its own account without administrator rights, and `sslmode=require` if it is on another computer.
+7. **Database:** its own account without administrator rights, and `sslmode=require` if it is on another computer. A tester server demands TLS, also on the same computer, and checks that the connection really has it. Production does not check: whoever sets it up must. `require` encrypts but does not prove who the database is; `verify-full` does, and needs the provider's certificate, which the image does not hold.
+   **The Fly image starts as `root`**, only to give its disk to user 10001 (`app/volume.py`), then runs no server code as `root`. The host's shell is `root`: give commands through that file.
 
 **Low**
 

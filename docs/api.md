@@ -868,7 +868,7 @@ The tables are made by the files in `migrations/`, which `start` and `create-adm
 
 The file contents are in the folder `ISLAMMOB_FILES_DIR` (development, if not set: `~/IslamMob-data/files_dev`; production has to set it). Development and production each have their own database, folder, admin account and public address, all from the environment. The database has to be backed up together with the folder. No route deletes a file.
 
-Decided by the founder: install PostgreSQL on the Mac now and keep the data in it. The database address is `ISLAMMOB_DATABASE_URL`. **The password goes in `ISLAMMOB_DATABASE_PASSWORD`, never in the address.** The server does not check this, so whoever sets it up must. A production server refuses to start without its own database address.
+The Mac uses local PostgreSQL. The database address is `ISLAMMOB_DATABASE_URL`. **The password goes in `ISLAMMOB_DATABASE_PASSWORD`, never in the address.** Production and hosted development need an explicit address. With `ISLAMMOB_HOSTED=true` the server rejects embedded passwords and requires TLS, even on the same computer. It checks the negotiated connection before using it. See the [Fly.io steps](fly.md) before giving anyone a tester address.
 
 ## 7. When the server is down, and what the phone checks
 

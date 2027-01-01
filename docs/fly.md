@@ -1,47 +1,207 @@
 # Fly.io for development testers
 
-**1 January 2027. Stay on the Mac with `./scripts.sh start`.** The offline workspace has no current Fly.io terms. No account, deployment or payment has been made. The template is for a possible trial. Production stays separate.
+**1 January 2027. Not deployed. Stay on the Mac with `./scripts.sh start`.** No account, payment or deployment was made. Production stays separate and is not covered here.
 
-## Before opening an account
+## Is it free? As far as I remember, no
 
-Confirm the following for a **new** account and the chosen region. Record the date, currency, limits, expiry and total for the full tester period, including idle days. These are places to check, not verified quotes.
+**Everything below is from memory. Nothing was checked today** (the agents have no internet). Confirm on the price pages before deciding.
 
-| Check | What to include |
+| What | Remembered price (US dollars) |
 |---|---|
-| [Trial](https://fly.io/docs/about/free-trial/) and [billing](https://fly.io/docs/about/billing/) | Card at signup or later, temporary hold, trial hours and days, automatic charges, hard spending limit. Exclude old customer allowances. |
-| [Pricing](https://fly.io/docs/about/pricing/) | One shared CPU with 512 MB, running and stopped costs, builds, IP addresses, outgoing downloads, persistent volume and snapshots. |
-| [Managed PostgreSQL](https://fly.io/docs/mpg/) | Smallest compatible PostgreSQL 17 plan, minimum monthly charge, data disk, backups and transfer. Running PostgreSQL ourselves would also need a machine, persistent disk and recovery plan. |
-| [R2](https://developers.cloudflare.com/r2/pricing/) | Later, check storage, operations, backups and any traffic still passing through Fly. R2 cannot run PostgreSQL. |
+| Free plan for a new account | None. Only a trial: 2 machine-hours or 7 days, whichever ends first, and trial machines stop after a few minutes. A card is needed to go on |
+| Server: 1 shared CPU, 512 MB | About $3.20 a month if it runs all month. Stopped, only its system disk: about $0.15 per GB a month |
+| Disk (volume), 3 GB | $0.15 per GB a month: about $0.45, also while the server is stopped |
+| Disk snapshots | First 10 GB free, then about $0.08 per GB a month |
+| Public address | Shared IPv4 and IPv6 free. A dedicated IPv4 about $2 a month |
+| Downloads by users | About $0.02 per GB in Europe and North America, $0.04 to $0.12 elsewhere |
+| Deploys | A build machine can add small charges |
+| Managed PostgreSQL, smallest | About $38 a month, plus about $0.28 per GB |
+| PostgreSQL that we run ourselves on a 256 MB machine | About $2 a month plus its disk. We then look after it and set up its TLS (not built) |
+| Cloudflare R2 (later, Quran files only) | 10 GB free, no charge for downloads. It cannot hold PostgreSQL |
 
-**Stop if any cost is unknown or above $0.** A short credit or sleeping app cannot establish free hosting. If paid, take the itemized quote back to the founder alongside the existing Mac ($0 extra hosting). No replacement host has been chosen.
+Check: [trial](https://fly.io/docs/about/free-trial/), [prices](https://fly.io/docs/about/pricing/), [billing](https://fly.io/docs/about/billing/), [Managed PostgreSQL](https://fly.io/docs/mpg/), [R2](https://developers.cloudflare.com/r2/pricing/). Look also for a spending limit: I know of none.
 
-## Founder only, after the cost check
+## Options while it is not free
 
-1. Use a passing `dev` revision. Set `FLY_APP` and `FLY_REGION` locally for a new tester app. Check the commands against the installed Fly CLI. Create the empty app with `fly apps create "$FLY_APP"`. Keep it private until the checks below pass.
-2. Provision a separate private PostgreSQL 17 database ending in `_dev`. Give its non-admin owner schema creation rights in that database only. Use the direct connection for migrations. In the Fly dashboard set the following for this app alone. Keep values out of git, build arguments, command history and logs.
+| | Per month (from memory) | The catch |
+|---|---|---|
+| **A. Mac only, as today (recommended)** | $0 | Testers elsewhere cannot reach the server. The apps use what they saved |
+| B. Mac with a Cloudflare Tunnel | $0. An address that stays needs a domain, about $10 to $15 a year | The Mac must stay awake. Needs a code change first: `ISLAMMOB_HOSTED=true` demands TLS even to a database on the same computer |
+| C. Fly with our own PostgreSQL | About $6 | A card. We run and secure the database ourselves |
+| D. Fly with Managed PostgreSQL | About $42 or more | A card |
 
-   | Name | Purpose |
-   |---|---|
-   | `ISLAMMOB_DATABASE_URL` | Password-free `postgresql://` address with database name and TLS. Prefer `sslmode=verify-full` with the provider's CA, minimum `sslmode=require`. Fly's generic `DATABASE_URL` is ignored. |
-   | `ISLAMMOB_DATABASE_PASSWORD` | Database secret |
-   | `ISLAMMOB_DATABASE_CONNECTIONS` | Default 10. Leave room under the provider limit for migrations and backups. |
-   | `ISLAMMOB_PUBLIC_URL` | Tester API's HTTPS origin |
-   | `ISLAMMOB_ADMIN_ORIGINS`, `ISLAMMOB_INVITE_URL` | Dedicated HTTPS panel origin and invitation page. Leave unset until available. |
-   | `FORWARDED_ALLOW_IPS` | Verified proxy sources only. Never use a wildcard. Follow the [proxy checks](hosting.md#first-start) before admitting testers. |
+**Go on only if the founder accepts the confirmed cost.**
 
-3. Size the persistent volume for uploads and backups. Set `FILES_GB` to that size and run `fly volumes create files_dev --size "$FILES_GB" --region "$FLY_REGION" --app "$FLY_APP"`. Ensure UID 10001 can write to the mounted `/data`. If a maintenance machine is needed to set ownership, include its cost. **R2 is pending.** Use only sample files until R2 storage and recovery are tested.
-4. Validate the template and start one machine without public addresses. The image checks storage and applies migrations before serving. One machine keeps files and in-memory limits together.
+## Steps for the founder
 
-   ```sh
-   fly config validate --config fly.dev.toml --app "$FLY_APP"
-   fly deploy --config fly.dev.toml --app "$FLY_APP" --primary-region "$FLY_REGION" --ha=false --no-public-ips
-   ```
+The `fly` commands are from memory. If one is refused, run it with `--help` and stop if unsure. All run on the Mac, in the `IslamMob-backend` folder, from a version whose check on GitHub passed.
 
-5. Check one machine is running. In its interactive shell as the app user in `/srv/islammob`, run `python -m app.manage create-admin` with a new tester login. Check `/health/ready` returns 200 and `development`, `/docs` returns 404 and a sample file survives a restart. Test recovery below.
-6. Before enabling public traffic, complete the [security checklist](security.md), including proxy trust and log retention. Only the founder may enable the approved addresses. Verify HTTPS, sign-in limits from two networks and a resumed download through the proxy before distributing a tester build.
+**1. Install, sign in, make the app**
 
-## Recovery and checks
+```sh
+brew install flyctl
+fly auth signup                     # or: fly auth login
+export FLY_APP=islammob-dev-xxxx    # your own name; the address becomes https://NAME.fly.dev
+export FLY_REGION=fra               # Frankfurt
+fly apps create "$FLY_APP"
+```
 
-Daily and before updates, run `python -m app.manage backup` as the app user. Securely export the checked folder under `/data/backups_of_files_dev` to encrypted storage off Fly. Check available space. Scheduling and export are manual. Test `python -m app.manage restore <folder>` on an isolated, stopped development copy. Follow the [withdrawal safeguards](../README.md#backup-and-restore). Verify the files, withdrawals and Hijri authorities before letting anyone connect. For a failed update, restart the previous image against the same volume and database.
+The two `export` lines are needed again in every new Terminal window.
 
-The [workflow](../.github/workflows/check.yml) runs pytest including `tests/test_fly.py`, analysis, build, dependency audit and the Docker smoke test. No deploy token or release trigger. Local tests check TOML and application behavior. Fly CLI validation, cold starts and remote recovery still require a real trial. Waking can exceed five seconds. [Offline rules](api.md#7-when-the-server-is-down-and-what-the-phone-checks) keep saved copies readable, skip update prompts and defer new downloads.
+**2. Database.** In the Fly dashboard make a private PostgreSQL 17 in the same region (paid, see above). In it make the database `islammob_dev` and a user that may create tables in that database only, not an administrator.
+
+**3. Settings.** Run this, type the lines with your own values, then press Ctrl-D. The values do not go into the command history, the code or git.
+
+```sh
+fly secrets import --app "$FLY_APP" --stage
+```
+
+```
+ISLAMMOB_DATABASE_URL=postgresql://USER@HOST:5432/islammob_dev?sslmode=require
+ISLAMMOB_DATABASE_PASSWORD=
+ISLAMMOB_PUBLIC_URL=https://NAME.fly.dev
+FORWARDED_ALLOW_IPS=172.16.0.0/12
+```
+
+| Name | What it is |
+|---|---|
+| `ISLAMMOB_DATABASE_URL` | Without the password. `sslmode=require` at least. Fly's own `DATABASE_URL` is ignored |
+| `ISLAMMOB_DATABASE_PASSWORD` | **The secret** |
+| `ISLAMMOB_PUBLIC_URL` | The server's `https://` address |
+| `FORWARDED_ALLOW_IPS` | Whom to believe about a visitor's address. `172.16.0.0/12` is where I remember Fly's proxy connecting from; step 7 tests it. Never `*`: the server refuses to start |
+| `ISLAMMOB_ADMIN_ORIGINS`, `ISLAMMOB_INVITE_URL` | Only once the panel and the invitation page are online, both `https://` |
+| `ISLAMMOB_DATABASE_CONNECTIONS` | Only if the database allows few. Default 10 |
+
+`ISLAMMOB_ENVIRONMENT`, `ISLAMMOB_HOSTED`, the files folder and the port are already in `fly.dev.toml`.
+
+**4. Disk: 3 GB.** It holds the files and one backup of them, so keep uploaded files under about 1 GB. Use only sample files until R2 is built.
+
+```sh
+fly volumes create files_dev --size 3 --region "$FLY_REGION" --app "$FLY_APP"
+```
+
+**5. Deploy without a public address**
+
+```sh
+fly config validate --config fly.dev.toml --app "$FLY_APP"
+fly deploy --config fly.dev.toml --app "$FLY_APP" --primary-region "$FLY_REGION" --ha=false --no-public-ips
+fly logs --app "$FLY_APP"           # Ctrl-C to leave
+```
+
+**6. Wake it, open its shell, check, make the admin**
+
+```sh
+fly machine list --app "$FLY_APP"          # there must be exactly one; note its ID
+fly machine start ID --app "$FLY_APP"      # it stops by itself when idle; run this again if so
+fly ssh console --app "$FLY_APP"
+```
+
+You are now the administrator (`root`) on the server. The server itself runs as user `islammob` (10001). **Give every command through `$run`**, which switches to that user. Never run `python -m app.manage` here: it would leave files the server cannot change. Type the first line again in every new shell.
+
+```sh
+run='python -I -S /srv/islammob/app/volume.py'
+printenv ISLAMMOB_HOSTED ISLAMMOB_ENVIRONMENT      # must say: true, development
+$run --check && echo ready                         # health: database, tables, files folder
+python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/docs')"   # must end in: 404
+$run manage create-admin                           # a new long password, only for testers
+```
+
+**Database TLS.** `ready` appears only if the connection really uses TLS. If the log says the secure connection failed, **stop**. Do not lower `sslmode`. I have not verified that Fly's database offers TLS on its private network.
+
+**7. Public address, then the visitor's address, before anyone is given it**
+
+```sh
+fly ips allocate-v4 --shared --app "$FLY_APP"
+fly ips allocate-v6 --app "$FLY_APP"
+fly ips list --app "$FLY_APP"
+fly secrets set --app "$FLY_APP" "FORWARDED_ALLOW_IPS=172.16.0.0/12,THE_IPV4,THE_IPV6"
+curl "https://$FLY_APP.fly.dev/health/ready"
+```
+
+The app's own two addresses are listed because I remember Fly adding them after the visitor's. Now try wrong sign-ins. Do all three lines within a few minutes (a server that stopped in between forgets who tried). Your own sign-in is then blocked for 15 minutes.
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' "https://$FLY_APP.fly.dev/v1/admin/login" \
+  -H 'Content-Type: application/json' -d '{"email":"x@example.org","password":"wrong"}'
+```
+
+| Do | It must print |
+|---|---|
+| On home internet, 6 times | `401` five times, then `429` |
+| Connect the Mac to your phone's hotspot, once | `401` |
+| Back on home internet, once, with `-H 'X-Forwarded-For: 192.0.2.1'` added | `429` |
+
+If any line differs, take the address away (`fly ips release ADDRESS --app "$FLY_APP"`, for each) and give the result to the Backend Developer. Also finish the [security checklist](security.md), and find out how long Fly keeps visitors' addresses in its own logs.
+
+## Backup: make, copy off, prove, delete
+
+Do this before every deploy and after uploading files. Nothing does it by itself. In the server's shell (step 6):
+
+```sh
+$run manage backup                                 # it prints the new folder's name: FOLDER below
+tar -C /data/backups_of_files_dev -czf /tmp/backup.tgz FOLDER
+```
+
+On the Mac. A backup holds the admin's email and password hash: keep it on a Mac with FileVault on, never in git.
+
+```sh
+mkdir -p -m 700 ~/IslamMob-data/from_fly
+fly ssh sftp get /tmp/backup.tgz ~/IslamMob-data/from_fly/backup.tgz --app "$FLY_APP"
+tar -xzf ~/IslamMob-data/from_fly/backup.tgz -C ~/IslamMob-data/from_fly && rm ~/IslamMob-data/from_fly/backup.tgz
+```
+
+Prove it by restoring into a separate practice database on the Mac:
+
+```sh
+ISLAMMOB_DATABASE_URL=postgresql://postgres@localhost:5432/islammob_flycheck_dev \
+ISLAMMOB_FILES_DIR=$HOME/IslamMob-data/files_flycheck_dev \
+./scripts.sh restore "$HOME/IslamMob-data/from_fly/FOLDER"
+```
+
+Only after it says `Restored into development`, delete the copy on the server, in its shell, so the disk does not fill. Delete older ones there too, once each was copied and proved the same way (`ls /data/backups_of_files_dev`).
+
+```sh
+rm -r /data/backups_of_files_dev/FOLDER /tmp/backup.tgz
+```
+
+## Restore onto the server
+
+Read the [restore precautions](../README.md#backup-and-restore) first, above all about withdrawn Quran copies. Take the public address away (`fly ips release`, step 7), so nobody reaches the server meanwhile. Then on the Mac:
+
+```sh
+tar -czf /tmp/restore.tgz -C ~/IslamMob-data/from_fly FOLDER
+fly ssh sftp shell --app "$FLY_APP"      # then type:  put /tmp/restore.tgz /tmp/restore.tgz
+```
+
+In the server's shell:
+
+```sh
+mkdir /data/restore && tar -xzf /tmp/restore.tgz -C /data/restore && chown -R islammob /data/restore
+$run manage restore /data/restore/FOLDER           # type the words it asks for
+rm -r /data/restore /tmp/restore.tgz
+```
+
+Then check what phones would be told, still in the server's shell:
+
+```sh
+python -c "import urllib.request as u; [print(u.urlopen('http://127.0.0.1:8000/v1/' + p).read().decode()) for p in ('mushafs', 'hijri')]"
+```
+
+Only if both are right, do step 7 again. Delete `/tmp/restore.tgz` on the Mac.
+
+## Go back to the version before
+
+```sh
+fly releases --image --app "$FLY_APP"    # copy the image of the last good release
+fly deploy --config fly.dev.toml --app "$FLY_APP" --image THAT_IMAGE --ha=false --no-public-ips
+```
+
+The disk and database stay. Database changes only add, so the older server runs on them; it refuses to make or restore a backup of the newer database. Back up **before** each deploy.
+
+## Stop paying
+
+A stopped server and its disk are still billed. `fly apps destroy "$FLY_APP"`, and delete the database in the dashboard.
+
+## What is checked, and what is not
+
+The [check on GitHub](../.github/workflows/check.yml) is set to build the Fly image, start it on an empty disk owned by `root` against a PostgreSQL with TLS, and check that the server runs as 10001 and that the health and backup commands work. It deploys nothing and holds no deploy token. **These container steps have not run yet:** they first run at the next push to `dev`. **Not tested:** anything on Fly itself, its commands, database, proxy and cold start. Waking can take more than the app waits; [what the apps then do](api.md#7-when-the-server-is-down-and-what-the-phone-checks): saved copies stay readable, no update window appears, and new downloads wait.

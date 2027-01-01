@@ -4,7 +4,7 @@
 
 ## The container image
 
-`Dockerfile` makes one image of the production server. It holds the code, the database changes and exact package versions, and no secret and no `.env`. The pipeline builds it and publishes nothing.
+`Dockerfile` makes one image of the production server. It holds the code, the database changes and exact package versions, and no secret and no `.env`. The pipeline builds it and publishes nothing. With `--build-arg RUNTIME=fly` it makes the [Fly variant](fly.md), which starts as `root` only to give a new disk to user 10001.
 
 On every start it:
 1. Checks that the files folder can be written to.

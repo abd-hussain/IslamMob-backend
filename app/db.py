@@ -91,7 +91,12 @@ def _take(url: str) -> psycopg.Connection:
             return connection
         connection.close()
     # prepare_threshold=None: nothing is remembered in the database from one request to the next.
-    return psycopg.connect(url, row_factory=dict_row, prepare_threshold=None, **_postgres_options())
+    connection = psycopg.connect(url, row_factory=dict_row, prepare_threshold=None, **_postgres_options())
+    # libpq can ignore sslmode on a Unix socket. Check the actual app-to-database connection.
+    if settings.hosted and not connection.pgconn.ssl_in_use:
+        connection.close()
+        raise psycopg.OperationalError("Hosted PostgreSQL connection has no TLS")
+    return connection
 
 
 def close_idle() -> None:

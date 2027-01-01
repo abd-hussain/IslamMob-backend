@@ -1,6 +1,7 @@
 # The production server in one image. It holds no secret and none of your settings: those are the host's
 # environment variables. How to run it: docs/hosting.md
-FROM python:3.14-slim
+ARG RUNTIME=production
+FROM python:3.14-slim AS production
 
 ENV ISLAMMOB_ENVIRONMENT=production \
     ISLAMMOB_FILES_DIR=/data/files \
@@ -24,3 +25,11 @@ USER islammob
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s CMD ["python", "-m", "app.serve", "--check"]
 CMD ["python", "-m", "app.serve"]
+
+# A fresh Fly volume hides the image's /data. Only this variant starts with permission to fix its owner.
+FROM production AS fly
+USER root
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s CMD ["python", "-I", "-S", "/srv/islammob/app/volume.py", "--check"]
+ENTRYPOINT ["python", "-I", "-S", "/srv/islammob/app/volume.py"]
+
+FROM ${RUNTIME}
