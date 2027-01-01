@@ -299,19 +299,6 @@ def _answer(row: Any, sizes: dict[str, int]) -> Copy:
     return _copy(row, sizes, files.page_count(name, sizes[name]))
 
 
-def _pdf_pages(mushaf_id: str) -> tuple[str, int | None]:
-    """The copy's PDF and how many pages it has, None when they cannot be counted."""
-    with connect() as db:
-        name = _find(all_rows(db), mushaf_id)["pdf_file"]
-        size = _sizes(db)[name]
-    return name, files.page_count(name, size)
-
-
-def _last_start(row: Any) -> int:
-    """The furthest page that a sorah or a juz starts on."""
-    return max(page for field in PAGE_LISTS for page in json.loads(row[field]).values())
-
-
 def check_field(field: str, value: Any, sizes: dict[str, int]) -> None:
     """The rule of one field, see the table in docs/api.md."""
     if field == "riwayah" and value is None:
@@ -346,6 +333,19 @@ def for_the_database(content: dict[str, Any]) -> dict[str, Any]:
         if field in content:  # written in the order of the sorahs and juz
             content[field] = json.dumps({key: content[field][key] for key in keys if key in content[field]})
     return content
+
+
+def _pdf_pages(mushaf_id: str) -> tuple[str, int | None]:
+    """The copy's PDF and how many pages it has, None when they cannot be counted."""
+    with connect() as db:
+        name = _find(all_rows(db), mushaf_id)["pdf_file"]
+        size = _sizes(db)[name]
+    return name, files.page_count(name, size)
+
+
+def _last_start(row: Any) -> int:
+    """The furthest page that a sorah or a juz starts on."""
+    return max(page for field in PAGE_LISTS for page in json.loads(row[field]).values())
 
 
 @admin.put("/mushafs/{id}", responses={201: {"model": Copy}})

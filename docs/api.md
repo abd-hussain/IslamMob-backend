@@ -460,11 +460,9 @@ Decided by the founder: phones remove it and require the corrected copy.
 
 ### `GET /v1/admin/mushafs`
 
-**Page count.** Every copy object has `pdf.page_count`: how many pages the server counts in the PDF, a whole number of 1 or more, also for files stored before this field. Both PDF uploads and copy objects always send the field. It is read-only, and the public list does not have it.
+Every admin copy response includes `pdf.page_count`, a positive whole number read from the PDF, including files stored before this change. The field is read-only and the public list is unchanged.
 
-It is `null` when the pages cannot be counted: the file is missing, damaged or cut short (its content no longer matches its SHA-256, or it does not end as a PDF), it is locked or not a readable PDF, or the reader is not there or takes too long (10 seconds for one file, 20 seconds for all files of the list). The list still loads. Loading it again tries again. **`null` does not block a `passed` review** (the founder, 1 January 2027): the panel warns, and asks for the file and the page lists to be checked by hand. Never work the count out from the last sorah or juz.
-
-A save, review, publish, hide or withdraw is saved before its answer reads the PDF, so a slow file delays only the answer, never the change.
+A missing or damaged file, an unreadable count or a timeout gives `"page_count": null` on that copy. The list still loads. Reload to retry. A save, review, publish, hide or withdraw is saved before the PDF is read, so a slow file delays only the answer, never the change. Warn the reviewer when the count is unknown. This alone does not block a `passed` review. Never infer the count from the last surah or juz.
 
 No body. Every copy, withdrawn ones too, in `position` order. Each has the fields of a `mushafs` entry of the public list, and `preview_file` (`null` when `preview_url` is), `pdf_file`, `position`, `hidden`, `state`, `revision`, `review` (`null` until recorded), `published_at` (first publication; for an imported copy, the time of the import; `null` if never), `withdrawn_at`, `replaced_by` and `replacement_coming` (all three `null` unless withdrawn; a withdrawn copy can have `replaced_by: null`) and `updated_at`. This is **the copy object** that the routes below answer with. Page lists are shortened here.
 
@@ -598,13 +596,15 @@ Answers 200 with the copy object (new `revision`):
 }
 ```
 
-**A start page past the end of the file** refuses `passed`. When the server can count the pages and any sorah or juz starts after the last one, the answer is **409 and nothing is saved** (same `revision`, same `review`):
+**A start page past the end of the file** refuses `passed`. When the server can count the pages (`pdf.page_count`, see `GET /v1/admin/mushafs`) and any sorah or juz starts after the last one, the answer is **409 and nothing is saved** (same `revision`, same `review`):
 
 ```json
 {"detail": "A start page is past the end of the PDF, which has 604 pages"}
 ```
 
 A start on the last page itself is accepted. `failed` is recorded as usual. With `pdf.page_count: null` there is no such refusal. This check is made only by this route: publish does not repeat it.
+
+**When the PDF is read.** A `passed` review reads the PDF **before** saving, to check the start pages, so a slow file can delay that change. This is the one exception to the rule under `GET /v1/admin/mushafs`: every other change (a save, a `failed` review, publish, hide or withdraw) is saved first, and the PDF is read only for the answer.
 
 Errors: 401, 404, 409 old `revision`, the copy is withdrawn, it is published and already has a review, `passed` with a start page past the end of the file, or the copy was changed by another request at the same moment, 422.
 
@@ -746,7 +746,7 @@ The body is the file itself (not a form), with `Content-Type` `application/pdf`,
 {"name": "<sha256>.pdf", "url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>", "page_count": 612}
 ```
 
-A PDF upload, new or repeated, has `page_count` with the same meaning as `pdf.page_count` above. A PDF whose pages cannot be counted gives `"page_count": null` and keeps its usual status: it is not refused. The answer for an image has no such field.
+Both new and repeated PDF uploads include `page_count` at the top level, with the same meaning as `pdf.page_count` above. A PDF with an unreadable count returns `null` and keeps its usual upload status. Image responses are unchanged.
 
 201 for a new file, 200 if the same file is already there (sending it again also repairs a lost or damaged one). Errors: 400 cut off, 401, 413, 415.
 
