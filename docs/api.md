@@ -89,15 +89,15 @@ This section describes **version 2.1.0**, the one in the stores. It was read fro
 
 - Base address: a build setting of the app, the admin panel and the website, never written in the code. One for development, one for production.
 - JSON in UTF-8. Times are UTC.
-- **Production uses `https` only.** The production server refuses to start unless `ISLAMMOB_PUBLIC_URL` begins with `https://`, and release builds of the app and the panel refuse any other server address. Plain `http` is for development.
+- **Production and hosted development use `https` only.** Both require an HTTPS public address. Panel origins and invitation links must also use HTTPS when configured. Release builds of the app and panel refuse other server addresses. Plain `http` is for local development. The [Fly.io tester configuration](fly.md) keeps `environment` equal to `development` on both health routes and uses separate development data.
 - Inside `/v1` we only **add** fields and routes. Apps ignore fields they don't know. A change that would break a published app goes to `/v2`, and `/v1` stays.
 - Public routes need no sign-in and take no device id, user id, location or contacts. The one identifier any of them takes is the `install_key` of the two `POST /v1/referrals/…` routes: a random number the app makes up for invitations (section 4, "Invitations").
 - **Update, Mushaf list, Hijri, invitation and admin answers are never cached:** every answer under `/v1/app-settings`, `/v1/mushafs`, `/v1/hijri`, `/v1/referrals` and `/v1/admin` carries `Cache-Control: no-store`, errors too (not a 500, which has nothing to keep).
 - A request body over **64 KB** is refused with 413. Only the file upload takes more (`POST /v1/admin/files`).
 - Call every route exactly as written. One with an added last `/` is 404: the server never redirects.
-- Every answer carries `X-Content-Type-Options: nosniff`, and in production `Strict-Transport-Security` (a 500 has neither).
-- `/docs`, `/redoc` and `/openapi.json` exist only in development.
-- **Keep development and production data separate.** Use names ending in `_dev` or `_test` for development databases and files folders. The server checks PostgreSQL database names and all files folder names. SQLite is for development only and its filename is unchecked. Production requires PostgreSQL, names without either suffix and HTTPS for the server and panel.
+- Every answer carries `X-Content-Type-Options: nosniff`, and on a host `Strict-Transport-Security` (a 500 has neither).
+- `/docs`, `/redoc` and `/openapi.json` exist only in local development. Hosted development (`ISLAMMOB_HOSTED=true`) and production return 404 for these paths.
+- **Keep development and production data separate.** Use names ending in `_dev` or `_test` for development databases and files folders. The server checks PostgreSQL database names and all files folder names. SQLite is for local development only and its filename is unchecked. Hosted development requires PostgreSQL with TLS. Production requires PostgreSQL, names without either suffix and HTTPS for the server and panel.
 - The server stores no name, phone number, email, contact, device id or location of app users. For invitations it keeps only codes, counts, times and hashes of random numbers the app made up (section 6). The only other personal data is the admin's own email. It writes no request log and saves no IP address. It holds addresses in memory only, never written down, for two limits: which address tried the admin sign-in (dropped at the first sign-in try after 15 minutes), and which made new invite codes or had installs counted (dropped at the first such request in a later hour). A restart drops both. A hosting company may keep its own logs: check when choosing one.
 
 **Errors.** `{"detail": "text"}`. For 422, `detail` is a list of the wrong fields, each with `type`, `loc` and `msg` only: what was typed is not sent back. A 500 (for example the database is down) has no JSON. The app treats every error, time-out or unreadable answer the same: "no answer" (downloads have one more rule, section 7).
@@ -868,7 +868,7 @@ The tables are made by the files in `migrations/`, which `start` and `create-adm
 
 The file contents are in the folder `ISLAMMOB_FILES_DIR` (development, if not set: `~/IslamMob-data/files_dev`; production has to set it). Development and production each have their own database, folder, admin account and public address, all from the environment. The database has to be backed up together with the folder. No route deletes a file.
 
-Decided by the founder: install PostgreSQL on the Mac now and keep the data in it. The database address is `ISLAMMOB_DATABASE_URL`. **The password goes in `ISLAMMOB_DATABASE_PASSWORD`, never in the address.** The server does not check this, so whoever sets it up must. A production server refuses to start without its own database address.
+The Mac uses local PostgreSQL. The database address is `ISLAMMOB_DATABASE_URL`. **The password goes in `ISLAMMOB_DATABASE_PASSWORD`, never in the address.** Production and hosted development need an explicit address. With `ISLAMMOB_HOSTED=true` the server rejects embedded passwords and requires TLS, even on the same computer. It checks the negotiated connection before using it. See the [Fly.io steps](fly.md) before giving anyone a tester address.
 
 ## 7. When the server is down, and what the phone checks
 

@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     )
 
     environment: Literal["development", "production"] = "development"
+    hosted: bool = False  # A tester server needs the same HTTP protections as production, with development data.
     database_url: str = "postgresql://postgres@localhost:5432/islammob_dev"
     database_password: SecretStr = SecretStr("")
     # The most the server opens at once. A small hosted PostgreSQL takes about 20 (docs/load.md).
@@ -38,6 +39,10 @@ class Settings(BaseSettings):
     firebase_project: str = Field("", pattern=r"^[a-z0-9-]*$")
 
     @property
+    def on_host(self) -> bool:
+        return self.hosted or self.environment == "production"
+
+    @property
     def files_path(self) -> Path:
         return Path(self.files_dir).expanduser()
 
@@ -49,29 +54,35 @@ class Settings(BaseSettings):
     def environments_stay_apart(self) -> "Settings":
         production = self.environment == "production"
         for origin in self.admin_origin_list:
-            if not ORIGIN.fullmatch(origin) or (production and not origin.startswith("https://")):
+            if not ORIGIN.fullmatch(origin) or (self.on_host and not origin.startswith("https://")):
                 raise ValueError(
                     "ISLAMMOB_ADMIN_ORIGINS holds addresses such as http://localhost:8100, without a last slash; "
-                    "production takes https:// only"
+                    "hosted servers take https:// only"
                 )
         if self.invite_url and not (
-            INVITE_PAGE.fullmatch(self.invite_url) and (not production or self.invite_url.startswith("https://"))
+            INVITE_PAGE.fullmatch(self.invite_url) and (not self.on_host or self.invite_url.startswith("https://"))
         ):
             raise ValueError(
                 "ISLAMMOB_INVITE_URL is the address of the invitation page, without ? or #; "
-                "production takes https:// only"
+                "hosted servers take https:// only"
             )
-        if production:
-            if not self.public_url.startswith("https://"):
-                raise ValueError("production needs ISLAMMOB_PUBLIC_URL to begin with https://")
+        if self.on_host:
+            if not self.public_url.startswith("https://") or (
+                self.hosted and ("@" in self.public_url or not ORIGIN.fullmatch(self.public_url.removesuffix("/")))
+            ):
+                raise ValueError("A hosted server needs an https:// origin for ISLAMMOB_PUBLIC_URL")
             if "database_url" not in self.model_fields_set or not self.database_url.startswith("postgresql://"):
-                raise ValueError("production needs its own ISLAMMOB_DATABASE_URL (postgresql://...)")
+                raise ValueError("A hosted server needs its own ISLAMMOB_DATABASE_URL (postgresql://...)")
         if not self.database_url.startswith("sqlite:///"):
             try:
-                name = str(conninfo_to_dict(self.database_url).get("dbname") or "")  # as PostgreSQL reads it
+                options = conninfo_to_dict(self.database_url)  # as PostgreSQL reads it
             except psycopg.Error:
                 # The driver's own text can quote the password.
                 raise ValueError("ISLAMMOB_DATABASE_URL is not a PostgreSQL address") from None
+            if self.hosted:
+                if options.get("password") or options.get("sslmode") not in ("require", "verify-ca", "verify-full"):
+                    raise ValueError("Use TLS and keep the password out of ISLAMMOB_DATABASE_URL")
+            name = str(options.get("dbname") or "")
             if not name or name.endswith(PRACTICE_NAMES) == production:
                 raise ValueError(
                     "ISLAMMOB_DATABASE_URL must name its database: ending in _dev or _test in development, "

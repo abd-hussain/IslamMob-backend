@@ -4,6 +4,7 @@ First the database changes, then the server: no restart on code changes, no requ
 `python -m app.serve --check` asks the running server whether it is ready (the image's health check).
 """
 
+import ipaddress
 import os
 import sys
 import urllib.request
@@ -34,6 +35,16 @@ def main(arguments: list[str]) -> int:
     if arguments:
         print("python -m app.serve   or   python -m app.serve --check")
         return 1
+    if settings.hosted:
+        # Without a trusted proxy all visitors could share one sign-in limit.
+        sources = os.environ.get("FORWARDED_ALLOW_IPS", "").split(",")
+        try:
+            for source in sources:
+                if ipaddress.ip_network(source.strip()).prefixlen == 0:
+                    raise ValueError
+        except ValueError:
+            print("Set FORWARDED_ALLOW_IPS to the verified proxy addresses or networks.")
+            return 1
     if not ready.files_folder_writable():
         print(f"Cannot write to the files folder {settings.files_dir}. Give it to the user the server runs as.")
         return 1

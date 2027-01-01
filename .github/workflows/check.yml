@@ -71,6 +71,44 @@ jobs:
           docker exec server python -m app.serve --check
           docker exec server sh -c 'test "$(id -u)" = 10001 && test ! -e .env && test ! -e tests'
           docker exec server qpdf --version
-      - name: What the server said
+      - name: Verify a backup inside the running image
+        run: docker exec server python -m app.manage backup
+      - name: Build the Fly image and start a database that has TLS
+        run: |
+          docker build --build-arg RUNTIME=fly -t islammob-backend:fly .
+          # A certificate made for this job only. The database's user in the postgres image is number 999.
+          mkdir tls
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -keyout tls/server.key -out tls/server.crt
+          chmod 600 tls/server.key
+          sudo chown 999:999 tls/server.key
+          docker run -d --name tlsdb -p 5433:5432 -v "$PWD/tls:/tls:ro" \
+            -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=islammob_dev postgres:17 \
+            -c ssl=on -c ssl_cert_file=/tls/server.crt -c ssl_key_file=/tls/server.key
+          timeout 60 sh -c 'until docker exec tlsdb pg_isready -h 127.0.0.1; do sleep 1; done'
+      - name: Start it as Fly would, on an empty disk that belongs to root
+        run: |
+          # A folder of the runner, not a Docker volume: a volume would copy the owner from the image.
+          sudo install -d -o root -g root -m 755 "$RUNNER_TEMP/flydisk"
+          docker run -d --name fly --network host -v "$RUNNER_TEMP/flydisk:/data" \
+            -e ISLAMMOB_ENVIRONMENT=development -e ISLAMMOB_HOSTED=true \
+            -e ISLAMMOB_FILES_DIR=/data/files_dev -e PORT=8001 -e FORWARDED_ALLOW_IPS=172.16.0.0/12 \
+            -e 'ISLAMMOB_DATABASE_URL=postgresql://postgres@localhost:5433/islammob_dev?sslmode=require' \
+            -e ISLAMMOB_PUBLIC_URL=https://tester.example.org \
+            islammob-backend:fly
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors \
+            http://localhost:8001/health/ready
+          # The server itself is user 10001, with no administrator group left.
+          docker exec fly awk '/^Uid:/ {u = $2 == 10001 && $3 == 10001} /^Gid:/ {g = $2 != 0 && $3 != 0}
+            /^Groups:/ {n = NF} END {exit !(u && g && n == 1)}' /proc/1/status
+          # The commands of docs/fly.md, typed as the administrator from another folder.
+          docker exec -w / fly python -I -S /srv/islammob/app/volume.py --check
+          docker exec -w / fly python -I -S /srv/islammob/app/volume.py manage backup
+          test -z "$(sudo find "$RUNNER_TEMP/flydisk" ! -uid 10001)"
+          # A second start, on the disk as the first one left it.
+          docker restart fly
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors \
+            http://localhost:8001/health/ready
+      - name: What the servers said
         if: always()
-        run: docker logs server
+        run: for name in server fly tlsdb; do echo "== $name"; docker logs "$name" || true; done

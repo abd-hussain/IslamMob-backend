@@ -24,6 +24,8 @@ def why_the_database_failed(error: psycopg.Error | sqlite3.Error) -> str:
     text = str(error)
     if "password" in text:
         reason = "The password is missing or wrong: set ISLAMMOB_DATABASE_PASSWORD (in .env, or on the host)."
+    elif "SSL" in text or "TLS" in text:
+        reason = "The secure (TLS) connection failed. Check the database's TLS and sslmode; never turn TLS off on a host."
     elif "Connection refused" in text or "No such file" in text:
         reason = "PostgreSQL is not running."
     else:

@@ -11,6 +11,7 @@ from pathlib import Path
 TEST_DATABASE = os.environ.get("ISLAMMOB_TEST_DATABASE_URL", "")
 os.environ.update(
     ISLAMMOB_ENVIRONMENT="development",
+    ISLAMMOB_HOSTED="false",
     ISLAMMOB_DATABASE_URL=TEST_DATABASE or "sqlite:////nonexistent/not-used.db",
     ISLAMMOB_DATABASE_PASSWORD="",
     ISLAMMOB_PUBLIC_URL="http://localhost:8000",
