@@ -69,6 +69,16 @@ def test_the_link_is_the_invitation_page_with_the_code(client: TestClient, monke
     assert answer["link"] == f"https://example.org/invite/?c={answer['code']}"
 
 
+def test_the_documented_onelink_sample_is_what_the_server_sends(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "invite_url", "https://example.onelink.me/AbCd")
+    monkeypatch.setattr(referrals, "_new_code", lambda: "K7M2QX9F")
+    link = get_code(client, key()).json()["link"]
+    doc = (Path(__file__).parent.parent / "docs" / "api.md").read_text(encoding="utf-8")
+    assert f"| Sent by the server today | `{link}` |" in doc
+
+
 def test_a_code_that_is_taken_is_not_given_twice(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     made = iter(["BBBBBBBB", "BBBBBBBB", "CCCCCCCC"])
     monkeypatch.setattr(referrals, "_new_code", lambda: next(made))

@@ -273,7 +273,7 @@ Answers 201 for a new code, 200 for the one it already has:
 ```
 
 - `code` is 8 characters from `23456789BCDFGHJKMNPQRSTVWXYZ`: no vowels, and no `0`, `1` or `L`, which are easily mistaken.
-- `link` is what the user shares: the invitation page's address (`ISLAMMOB_INVITE_URL`) with `?c=` and the code. **`null` while no address is set** (there is no such page yet): then share the store links and the code.
+- `link` is what the user shares: `ISLAMMOB_INVITE_URL` with `?c=` and the code. **`null` while no address is set.** See "The invite link" below.
 - `installs` is how many new installs have been counted for this code.
 
 Errors: 422, 429 more than 30 new codes from one address within a clock hour (asking again for a code already made is never refused).
@@ -312,7 +312,47 @@ Errors: 404 no such code, 409 this is the install's own code, 422, 429 more than
 
 - Sends it **only for a new install**: a first start with no earlier settings on the phone. **Never after an update from 2.1.0**, and not for somebody who already had the app and tapped a link.
 - Nothing waits for it. On no answer, 429 or 5xx it keeps the code and tries again at a later start, for up to 30 days. On 200, 201, 404, 409 or 422 it forgets the code.
-- How the code gets from the invitation page to a new install is not part of the server, and is not decided yet.
+
+#### The invite link (AppsFlyer OneLink)
+
+The founder chose OneLink (30 December 2026). `ISLAMMOB_INVITE_URL` is the OneLink template's address.
+
+**Not verified:** AppsFlyer's documentation could not be opened and no real link was tried. What is said here about AppsFlyer is from memory.
+
+**Which field.** `deep_link_value` is OneLink's own field for a value the app should receive, also on a new install ("deferred deep linking"). `c` only names the campaign, which the app gets back as `campaign`.
+
+| Link | Sample |
+|---|---|
+| Sent by the server today | `https://example.onelink.me/AbCd?c=K7M2QX9F` |
+| Wanted, **not built** | `https://example.onelink.me/AbCd?pid=user_invite&c=K7M2QX9F&deep_link_value=K7M2QX9F` |
+
+**Mismatch:** the server adds only `c`, not `deep_link_value` or `pid` (the link's source, which AppsFlyer lists as required). It refuses a `?` in `ISLAMMOB_INVITE_URL`, so a setting cannot add them. Don't release before a real link has been tried.
+
+**How the app receives the code** (new install only):
+
+1. The friend taps the link, installs from the store and opens the app.
+2. AppsFlyer answers through `onInstallConversionData`.
+3. If `af_status` is `Non-organic`, the app takes the first valid code in `deep_link_value`, `c` or `campaign`.
+4. It sends the code to `POST /v1/referrals/installs`.
+
+Some installs can be missed, above all on iPhone without the advertising ID.
+
+**When `link` is `null`,** send the invitation with the two store links, as in section 7, and **leave the code out**. No app screen lets the friend type it, so it would bring no credit.
+
+```text
+<Arabic invitation>
+
+<English invitation>
+
+Android: <Google Play link>
+iOS: <App Store link>
+```
+
+**AppsFlyer's pages to check** (addresses from memory, not opened):
+
+- https://dev.appsflyer.com/hc/docs/dl_android_unified_deep_linking
+- https://dev.appsflyer.com/hc/docs/conversion-data
+- https://support.appsflyer.com/hc/en-us/articles/207447163
 
 **What the counts are worth.** They are a guide, not proof. Somebody with a script can make up `install_key`s and add installs, within the limit above. **Never give money, a subscription or any reward for them** without first adding the stores' own check that a request comes from the real app.
 
