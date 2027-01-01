@@ -36,6 +36,8 @@ For PDF page counts the Mac uses its built-in PDFKit. On Linux the server needs 
 
 Uploaded files are kept outside the project, in `~/IslamMob-data/files_dev` (`ISLAMMOB_FILES_DIR`). `./scripts.sh backup` saves them together with the database.
 
+When the server can count a PDF's pages, a `passed` review is refused if a sorah or juz starts past the last one.
+
 **Entering a Hijri month**. Read the country and authority ID from `GET /v1/hijri` (such as `JO` and `general-iftaa-department` on a new server). Once signed in, use `PUT /v1/admin/hijri/{country}/{authority}/months/{month}` with the Gregorian day the month starts. An example is `1448-09` and `{"starts_on": "2027-02-08"}`. Enter only what was announced. The rules are in `docs/api.md`, section 5.
 
 **How many installs each invite link brought:** signed in the same way, run `GET /v1/admin/referrals`. The invitation routes are in `docs/api.md`, section 4.

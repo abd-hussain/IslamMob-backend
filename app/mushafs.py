@@ -335,6 +335,19 @@ def for_the_database(content: dict[str, Any]) -> dict[str, Any]:
     return content
 
 
+def _pdf_pages(mushaf_id: str) -> tuple[str, int | None]:
+    """The copy's PDF and how many pages it has, None when they cannot be counted."""
+    with connect() as db:
+        name = _find(all_rows(db), mushaf_id)["pdf_file"]
+        size = _sizes(db)[name]
+    return name, files.page_count(name, size)
+
+
+def _last_start(row: Any) -> int:
+    """The furthest page that a sorah or a juz starts on."""
+    return max(page for field in PAGE_LISTS for page in json.loads(row[field]).values())
+
+
 @admin.put("/mushafs/{id}", responses={201: {"model": Copy}})
 def save_mushaf(id: str, new: CopyContent, response: Response) -> Copy:
     content = new.model_dump()
@@ -393,6 +406,8 @@ def review_mushaf(id: str, review: NewReview) -> Copy:
     if not _can_be_saved(review.note):
         raise _wrong("body", "note", "Text")
 
+    # Read before the transaction, so a slow file holds no database connection and delays no other change.
+    counted = _pdf_pages(id) if review.result == "passed" else None
     with connect() as db:
         row = _find(all_rows(db), id)
         _current(row, review.revision)
@@ -401,6 +416,13 @@ def review_mushaf(id: str, review: NewReview) -> Copy:
             raise HTTPException(409, "This copy is withdrawn")
         if state == "published" and row["review_result"]:
             raise HTTPException(409, "Hide the copy before reviewing it again")
+        if counted:
+            pdf_file, pages = counted
+            if row["pdf_file"] != pdf_file:  # deleted and saved again under this id since it was read
+                raise HTTPException(409, CHANGED_MEANWHILE)
+            # Without a count the reviewer's result stands: the panel warns and asks for a check by hand.
+            if pages is not None and _last_start(row) > pages:
+                raise HTTPException(409, f"A start page is past the end of the PDF, which has {pages} pages")
         values = {"review_result": review.result, "review_date": review.date, "review_note": review.note}
         if state == "published" and review.result == "failed":  # an imported copy, in its first review
             values["hidden"] = True

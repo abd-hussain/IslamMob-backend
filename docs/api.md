@@ -466,6 +466,8 @@ A missing or damaged file, an unreadable count or a timeout gives `"page_count":
 
 No body. Every copy, withdrawn ones too, in `position` order. Each has the fields of a `mushafs` entry of the public list, and `preview_file` (`null` when `preview_url` is), `pdf_file`, `position`, `hidden`, `state`, `revision`, `review` (`null` until recorded), `published_at` (first publication; for an imported copy, the time of the import; `null` if never), `withdrawn_at`, `replaced_by` and `replacement_coming` (all three `null` unless withdrawn; a withdrawn copy can have `replaced_by: null`) and `updated_at`. This is **the copy object** that the routes below answer with. Page lists are shortened here.
 
+**Except a `passed` review,** which the sentence above about saving first does not cover: it reads the PDF **before** saving, to check the start pages, so a slow file can delay that change (see `POST /v1/admin/mushafs/{id}/review`). Every other change, a `failed` review too, is saved first.
+
 ```text
 GET /v1/admin/mushafs
 ```
@@ -596,7 +598,17 @@ Answers 200 with the copy object (new `revision`):
 }
 ```
 
-Errors: 401, 404, 409 old `revision`, the copy is withdrawn, or it is published and already has a review, 422.
+**A start page past the end of the file** refuses `passed`. When the server can count the pages (`pdf.page_count`, see `GET /v1/admin/mushafs`) and any sorah or juz starts after the last one, the answer is **409 and nothing is saved** (same `revision`, same `review`):
+
+```json
+{"detail": "A start page is past the end of the PDF, which has 604 pages"}
+```
+
+A start on the last page itself is accepted. `failed` is recorded as usual. With `pdf.page_count: null` there is no such refusal. This check is made only by this route: publish does not repeat it.
+
+**When the PDF is read.** A `passed` review reads the PDF **before** saving, to check the start pages, so a slow file can delay that change. This is the one exception to the rule under `GET /v1/admin/mushafs`: every other change (a save, a `failed` review, publish, hide or withdraw) is saved first, and the PDF is read only for the answer.
+
+Errors: 401, 404, 409 old `revision`, the copy is withdrawn, it is published and already has a review, `passed` with a start page past the end of the file, or the copy was changed by another request at the same moment, 422.
 
 ### `POST /v1/admin/mushafs/{id}/publish`
 
