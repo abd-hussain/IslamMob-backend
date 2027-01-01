@@ -184,7 +184,10 @@ def test_restore_before_007_adds_only_missing_countries(
 ) -> None:
     with connect() as open_db:
         open_db.execute("DELETE FROM hijri_authorities")
-        open_db.execute("DELETE FROM schema_migrations WHERE name = '007_hijri_authorities.sql'")
+        open_db.execute(
+            "DELETE FROM schema_migrations "
+            "WHERE name IN ('007_hijri_authorities.sql', '008_hijri_authorities_bh_sd_mr.sql')"
+        )
     path = "/v1/admin/hijri/IQ/earlier"
     names = {"name_ar": "جهة للاختبار", "name_en": "Earlier authority"}
     assert admin.put(path, json=names).status_code == 201
@@ -195,10 +198,45 @@ def test_restore_before_007_adds_only_missing_countries(
     answer_with(monkeypatch, phrase())
     assert backup.restore(str(saved)) == 0
     countries = client.get("/v1/hijri").json()["countries"]
-    assert len(countries) == 15
+    assert len(countries) == 18
     assert [row for row in countries if row["country"] == "IQ"] == [iraq]
     [lebanon] = [row for row in countries if row["country"] == "LB"]
     assert len(lebanon["authorities"]) == 2
+
+
+def test_008_adds_only_where_there_is_no_authority(client: TestClient, admin: TestClient) -> None:
+    """A database that has run 007: a Bahrain typed by hand stays, and a removed authority stays removed."""
+    with connect() as open_db:
+        open_db.execute("DELETE FROM hijri_authorities WHERE country IN ('BH', 'SD', 'MR')")
+        open_db.execute("DELETE FROM schema_migrations WHERE name = '008_hijri_authorities_bh_sd_mr.sql'")
+    names = {"name_ar": "جهة للاختبار", "name_en": "Typed by hand"}
+    assert admin.put("/v1/admin/hijri/BH/typed", json=names).status_code == 201
+    assert admin.put("/v1/admin/hijri/BH/typed/months/1447-09", json={"starts_on": "2026-02-18"}).status_code == 201
+    assert admin.delete("/v1/admin/hijri/SA/supreme-court").status_code == 204
+    before = {row["country"]: row["authorities"] for row in client.get("/v1/hijri").json()["countries"]}
+
+    assert migrate() == ["008_hijri_authorities_bh_sd_mr.sql"]
+
+    after = {row["country"]: row["authorities"] for row in client.get("/v1/hijri").json()["countries"]}
+    assert after.keys() - before.keys() == {"SD", "MR"}
+    assert {country: after[country] for country in before} == before
+
+
+def test_restore_names_the_authorities_it_would_undo(
+    admin: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    saved = backup.backup(str(tmp_path / "backups"))
+    names = {"name_ar": "جهة للاختبار", "name_en": "Changed since"}
+    assert admin.put("/v1/admin/hijri/JO/general-iftaa-department", json=names).status_code == 200
+    assert admin.put("/v1/admin/hijri/YE/added", json=names).status_code == 201
+    assert admin.delete("/v1/admin/hijri/SA/supreme-court").status_code == 204
+
+    answer_with(monkeypatch, "no")
+    assert backup.restore(str(saved)) == 1
+    assert (
+        "WARNING: these Hijri authorities are not as they were in this backup, and the restore would undo that: "
+        "JO/general-iftaa-department, SA/supreme-court, YE/added\n"
+    ) in capsys.readouterr().out
 
 
 def test_the_real_commands(database: str, filled: TestClient, tmp_path: Path) -> None:

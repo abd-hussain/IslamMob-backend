@@ -59,7 +59,7 @@ A backup on the same Mac does not help if the Mac is lost. To write it to anothe
 - A backup of development is never restored into production, nor the other way round.
 - If the server already holds data, you must type `replace <database name>`. The database then holds exactly what the backup held. This happens all at once or not at all. Files are only added or repaired, never deleted.
 - A backup made before a Quran copy was withdrawn is refused, so that the copy is not shown again. See below.
-- Before you confirm, the command names the Quran copies that would be shown again (such as one hidden since), those published since that would vanish from the server, those whose later "failed" review would be undone, and those whose riwayah would go back to an earlier one. It also names the announced Hijri months that would change.
+- Before you confirm, the command names the Quran copies that would be shown again (such as one hidden since), those published since that would vanish from the server, those whose later "failed" review would be undone, and those whose riwayah would go back to an earlier one. It also names the Hijri authorities that differ from the backup's and the announced months that would change. A starting authority that is newer than the backup is named too, and is added again after the restore.
 - Everyone signs in to the panel again, with the password of the day of the backup. `./scripts.sh create-admin` sets a new one.
 - Afterwards, look at the app settings and the Quran list in the panel: they are those of that day.
 
