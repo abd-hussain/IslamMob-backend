@@ -46,7 +46,7 @@ The first routes where anybody can write to the database (`docs/api.md`, section
 8. An upload is checked only by how it begins. Only the admin can upload, and the reviewer checks each Quran copy.
 9. A file not yet published can be downloaded by somebody who already knows its SHA-256.
 10. A server killed during an upload leaves a `.upload-…` file in the files folder. It is never served.
-11. **Package versions: fixed** in `requirements.txt`. The base image (`python:3.14-slim`) is not, so that it gets the system's security fixes; build again to take them. pip-audit looks at the Python packages only.
+11. **Package versions: fixed** in `requirements.txt`. The base image (`python:3.14-slim`) and its `qpdf` package are not, so that they get the system's security fixes; build again to take them. pip-audit looks at the Python packages only. The server reads page counts with PDFKit on the Mac and `qpdf` on Linux. Each reader runs without a shell or the server's settings and has a 10-second limit. The admin list waits up to 20 seconds for all counts together.
 12. Backups (`./scripts.sh backup`) are not encrypted and hold the admin's email and password hash. Only their folder's permissions protect them. In production, keep a copy on another machine, encrypted, and make backups on a schedule: nothing does that yet.
 
 **Outside this server:** version 2.1.0 keeps reading Firebase, whose security rules nobody has seen (`docs/api.md`, section 9).

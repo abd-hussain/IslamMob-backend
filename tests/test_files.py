@@ -49,6 +49,7 @@ def test_each_allowed_type_is_stored_and_served(client: TestClient, admin: TestC
         "url": f"http://localhost:8000/v1/files/{name}",
         "size_bytes": len(content),
         "sha256": hashlib.sha256(content).hexdigest(),
+        **({"page_count": None} if ending == "pdf" else {}),  # only a PDF header in this sample
     }
     assert answer.headers["Cache-Control"] == "no-store"
 

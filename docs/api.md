@@ -460,6 +460,12 @@ Decided by the founder: phones remove it and require the corrected copy.
 
 ### `GET /v1/admin/mushafs`
 
+**Page count.** Every copy object has `pdf.page_count`: how many pages the server counts in the PDF, a whole number of 1 or more, also for files stored before this field. Both PDF uploads and copy objects always send the field. It is read-only, and the public list does not have it.
+
+It is `null` when the pages cannot be counted: the file is missing, damaged or cut short (its content no longer matches its SHA-256, or it does not end as a PDF), it is locked or not a readable PDF, or the reader is not there or takes too long (10 seconds for one file, 20 seconds for all files of the list). The list still loads. Loading it again tries again. **`null` does not block a `passed` review** (the founder, 1 January 2027): the panel warns, and asks for the file and the page lists to be checked by hand. Never work the count out from the last sorah or juz.
+
+A save, review, publish, hide or withdraw is saved before its answer reads the PDF, so a slow file delays only the answer, never the change.
+
 No body. Every copy, withdrawn ones too, in `position` order. Each has the fields of a `mushafs` entry of the public list, and `preview_file` (`null` when `preview_url` is), `pdf_file`, `position`, `hidden`, `state`, `revision`, `review` (`null` until recorded), `published_at` (first publication; for an imported copy, the time of the import; `null` if never), `withdrawn_at`, `replaced_by` and `replacement_coming` (all three `null` unless withdrawn; a withdrawn copy can have `replaced_by: null`) and `updated_at`. This is **the copy object** that the routes below answer with. Page lists are shortened here.
 
 ```text
@@ -476,7 +482,7 @@ GET /v1/admin/mushafs
       "language": "ar",
       "riwayah": null,
       "preview_url": "https://api.example.org/v1/files/<sha256>.jpg",
-      "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"},
+      "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>", "page_count": 612},
       "preview_file": "<sha256>.jpg",
       "pdf_file": "<sha256>.pdf",
       "sorah_to_page_numbers": {"quranSorahName1": 1, "quranSorahName2": 2},
@@ -574,7 +580,7 @@ Answers 200 with the copy object (new `revision`):
   "language": "ar",
   "riwayah": "رواية حفص عن عاصم",
   "preview_url": "https://api.example.org/v1/files/<sha256>.jpg",
-  "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"},
+  "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>", "page_count": 612},
   "preview_file": "<sha256>.jpg",
   "pdf_file": "<sha256>.pdf",
   "sorah_to_page_numbers": {"quranSorahName1": 1, "quranSorahName2": 2},
@@ -592,7 +598,15 @@ Answers 200 with the copy object (new `revision`):
 }
 ```
 
-Errors: 401, 404, 409 old `revision`, the copy is withdrawn, or it is published and already has a review, 422.
+**A start page past the end of the file** refuses `passed`. When the server can count the pages and any sorah or juz starts after the last one, the answer is **409 and nothing is saved** (same `revision`, same `review`):
+
+```json
+{"detail": "A start page is past the end of the PDF, which has 604 pages"}
+```
+
+A start on the last page itself is accepted. `failed` is recorded as usual. With `pdf.page_count: null` there is no such refusal. This check is made only by this route: publish does not repeat it.
+
+Errors: 401, 404, 409 old `revision`, the copy is withdrawn, it is published and already has a review, `passed` with a start page past the end of the file, or the copy was changed by another request at the same moment, 422.
 
 ### `POST /v1/admin/mushafs/{id}/publish`
 
@@ -627,7 +641,7 @@ Answers 200 with the copy object: `published`, `hidden: false`. A copy already p
   "language": "ar",
   "riwayah": "رواية حفص عن عاصم",
   "preview_url": "https://api.example.org/v1/files/<sha256>.jpg",
-  "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"},
+  "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>", "page_count": 612},
   "preview_file": "<sha256>.jpg",
   "pdf_file": "<sha256>.pdf",
   "sorah_to_page_numbers": {"quranSorahName1": 1, "quranSorahName2": 2},
@@ -694,7 +708,7 @@ Answers 200 with the copy object:
   "language": "ar",
   "riwayah": "رواية حفص عن عاصم",
   "preview_url": "https://api.example.org/v1/files/<sha256>.jpg",
-  "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"},
+  "pdf": {"url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>", "page_count": 612},
   "preview_file": "<sha256>.jpg",
   "pdf_file": "<sha256>.pdf",
   "sorah_to_page_numbers": {"quranSorahName1": 1, "quranSorahName2": 2},
@@ -729,8 +743,10 @@ Errors: 401, 404, 409 it has been published.
 The body is the file itself (not a form), with `Content-Type` `application/pdf`, `image/jpeg`, `image/png` or `image/webp`. The server checks that the content begins as that type does (not that the whole file is sound: that is part of the reviewer's check). Size limit: `ISLAMMOB_MAX_UPLOAD_MB`, 500 if not set. The sign-in, the type and the announced size are checked before the body is read. Until the panel exists, a file can be uploaded on `/docs`. The answer:
 
 ```json
-{"name": "<sha256>.pdf", "url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>"}
+{"name": "<sha256>.pdf", "url": "https://api.example.org/v1/files/<sha256>.pdf", "size_bytes": 104857600, "sha256": "<sha256>", "page_count": 612}
 ```
+
+A PDF upload, new or repeated, has `page_count` with the same meaning as `pdf.page_count` above. A PDF whose pages cannot be counted gives `"page_count": null` and keeps its usual status: it is not refused. The answer for an image has no such field.
 
 201 for a new file, 200 if the same file is already there (sending it again also repairs a lost or damaged one). Errors: 400 cut off, 401, 413, 415.
 

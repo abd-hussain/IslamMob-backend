@@ -7,8 +7,13 @@ The content is in the folder ISLAMMOB_FILES_DIR, the list of files in the table 
 import hashlib
 import os
 import re
+import stat
+import subprocess
+import sys
 import tempfile
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor, wait
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +59,7 @@ class StoredFile(BaseModel):
     url: str
     size_bytes: int
     sha256: str
+    page_count: int | None = None
 
 
 def url(name: str) -> str:
@@ -73,6 +79,67 @@ def intact(name: str) -> bool:
         return False
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest() == name.split(".")[0]
+
+
+# Use the Mac's PDF reader locally and qpdf on Linux. Only the file path is passed as an argument.
+_READERS = ThreadPoolExecutor(max_workers=2)
+_LIST_TIMEOUT = 20  # The panel stops waiting after 30 seconds.
+_PDFKIT = """
+ObjC.import('PDFKit')
+function run(args) {
+    const pdf = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(args[0]))
+    if (pdf.isNil() || pdf.isLocked || !pdf.pageCount) return ''
+    if (pdf.pageAtIndex(pdf.pageCount - 1).isNil()) return ''
+    return String(pdf.pageCount)
+}
+"""
+
+
+@lru_cache(maxsize=128)
+def _count_pages(path: Path, inode: int, changed_ns: int) -> int:
+    """Cache a successful read only while the same file is unchanged."""
+    if not intact(path.name):
+        raise ValueError("Damaged PDF")
+    on_mac = sys.platform == "darwin"
+    command = (
+        ["/usr/bin/osascript", "-l", "JavaScript", "-e", _PDFKIT, str(path)]
+        if on_mac
+        else ["/usr/bin/qpdf", "--suppress-recovery", "--show-pages", str(path)]
+    )
+    # Keep parser failures, file contents and environment settings out of the response and logs.
+    output = subprocess.check_output(command, stderr=subprocess.DEVNULL, timeout=10, env={"LC_ALL": "C"})
+    if not on_mac:  # the pages qpdf finds are counted: --show-npages only repeats what the file claims
+        output = b"%d" % len(re.findall(rb"(?m)^page [0-9]+: ", output))
+    if not re.fullmatch(rb"[1-9][0-9]{0,9}", output.strip()):
+        raise ValueError("No PDF page count")
+    return int(output)
+
+
+def page_count(name: str, size: int) -> int | None:
+    """Read even an old upload without a database change. A bad file must not break the admin list."""
+    if not NAME.fullmatch(name) or not name.endswith(".pdf"):
+        return None
+    path = (settings.files_path / name).absolute()
+    try:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+            return None
+        with path.open("rb") as file:
+            file.seek(max(0, size - 1024))
+            if b"%%EOF" not in file.read(1024):
+                return None
+        return _count_pages(path, info.st_ino, info.st_ctime_ns)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def page_counts(pdfs: dict[str, int]) -> dict[str, int | None]:
+    """Read each distinct file once. Slow readers share one time limit for the whole list."""
+    pending = {name: _READERS.submit(page_count, name, size) for name, size in pdfs.items()}
+    done, unfinished = wait(pending.values(), timeout=_LIST_TIMEOUT)
+    for task in unfinished:
+        task.cancel()
+    return {name: task.result() if task in done else None for name, task in pending.items()}
 
 
 class NewFile:
@@ -136,7 +203,7 @@ class NewFile:
 BODY = {"required": True, "content": {kind: {"schema": {"type": "string", "format": "binary"}} for kind in TYPES}}
 
 
-@admin.post("/files", status_code=201, openapi_extra={"requestBody": BODY})
+@admin.post("/files", status_code=201, openapi_extra={"requestBody": BODY}, response_model_exclude_unset=True)
 async def upload_file(request: Request, response: Response) -> StoredFile:
     content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
     if content_type not in TYPES:
@@ -158,6 +225,8 @@ async def upload_file(request: Request, response: Response) -> StoredFile:
         raise HTTPException(400, "The upload was cut off") from None
     if not created:
         response.status_code = 200
+    if content_type == "application/pdf":
+        stored.page_count = await run_in_threadpool(page_count, stored.name, stored.size_bytes)
     return stored
 
 

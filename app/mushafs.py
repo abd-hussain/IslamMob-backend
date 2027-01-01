@@ -44,6 +44,10 @@ class Pdf(BaseModel):
     sha256: str
 
 
+class AdminPdf(Pdf):
+    page_count: int | None
+
+
 class Mushaf(BaseModel):
     id: str
     name: str
@@ -76,6 +80,7 @@ class Review(BaseModel):
 class Copy(Mushaf):
     """A copy as the admin panel sees it."""
 
+    pdf: AdminPdf
     preview_file: str | None
     pdf_file: str
     position: int
@@ -198,13 +203,15 @@ def _phone_fields(row: Any, sizes: dict[str, int]) -> dict[str, Any]:
     }
 
 
-def _copy(row: Any, sizes: dict[str, int]) -> Copy:
+def _copy(row: Any, sizes: dict[str, int], page_count: int | None) -> Copy:
     review = None
     if row["review_result"]:
         review = Review(result=row["review_result"], date=row["review_date"], note=row["review_note"])
     coming = row["replacement_coming"]
+    fields = _phone_fields(row, sizes)
+    fields["pdf"]["page_count"] = page_count
     return Copy(
-        **_phone_fields(row, sizes),
+        **fields,
         preview_file=row["preview_file"],
         pdf_file=row["pdf_file"],
         position=row["position"],
@@ -250,7 +257,9 @@ def all_mushafs() -> Copies:
     with connect() as db:
         rows = all_rows(db)
         sizes = _sizes(db)
-    return Copies(mushafs=[_copy(row, sizes) for row in rows.values()])
+    names = {row["pdf_file"] for row in rows.values()}
+    counts = files.page_counts({name: sizes[name] for name in names})
+    return Copies(mushafs=[_copy(row, sizes, counts[row["pdf_file"]]) for row in rows.values()])
 
 
 def _find(rows: dict[str, Any], mushaf_id: str) -> Any:
@@ -279,8 +288,28 @@ def _change(db: Database, row: Any, **values: Any) -> None:
         raise HTTPException(409, CHANGED_MEANWHILE)
 
 
-def _answer(db: Database, mushaf_id: str) -> Copy:
-    return _copy(_find(all_rows(db), mushaf_id), _sizes(db))
+def _read_back(db: Database, mushaf_id: str) -> tuple[Any, dict[str, int]]:
+    """The copy as this transaction leaves it, for `_answer`."""
+    return _find(all_rows(db), mushaf_id), _sizes(db)
+
+
+def _answer(row: Any, sizes: dict[str, int]) -> Copy:
+    """Reads the PDF, so only call it after the change is saved: a slow file never delays hiding a copy."""
+    name = row["pdf_file"]
+    return _copy(row, sizes, files.page_count(name, sizes[name]))
+
+
+def _pdf_pages(mushaf_id: str) -> tuple[str, int | None]:
+    """The copy's PDF and how many pages it has, None when they cannot be counted."""
+    with connect() as db:
+        name = _find(all_rows(db), mushaf_id)["pdf_file"]
+        size = _sizes(db)[name]
+    return name, files.page_count(name, size)
+
+
+def _last_start(row: Any) -> int:
+    """The furthest page that a sorah or a juz starts on."""
+    return max(page for field in PAGE_LISTS for page in json.loads(row[field]).values())
 
 
 def check_field(field: str, value: Any, sizes: dict[str, int]) -> None:
@@ -361,7 +390,8 @@ def save_mushaf(id: str, new: CopyContent, response: Response) -> Copy:
             if set(changed) - {"position"}:  # the reviewer has not seen this
                 changed.update(review_result=None, review_date=None, review_note=None)
             _change(db, row, **for_the_database(changed))
-        return _answer(db, id)
+        saved = _read_back(db, id)
+    return _answer(*saved)
 
 
 @admin.post("/mushafs/{id}/review")
@@ -376,6 +406,8 @@ def review_mushaf(id: str, review: NewReview) -> Copy:
     if not _can_be_saved(review.note):
         raise _wrong("body", "note", "Text")
 
+    # Read before the transaction, so a slow file holds no database connection and delays no other change.
+    counted = _pdf_pages(id) if review.result == "passed" else None
     with connect() as db:
         row = _find(all_rows(db), id)
         _current(row, review.revision)
@@ -384,11 +416,19 @@ def review_mushaf(id: str, review: NewReview) -> Copy:
             raise HTTPException(409, "This copy is withdrawn")
         if state == "published" and row["review_result"]:
             raise HTTPException(409, "Hide the copy before reviewing it again")
+        if counted:
+            pdf_file, pages = counted
+            if row["pdf_file"] != pdf_file:  # deleted and saved again under this id since it was read
+                raise HTTPException(409, CHANGED_MEANWHILE)
+            # Without a count the reviewer's result stands: the panel warns and asks for a check by hand.
+            if pages is not None and _last_start(row) > pages:
+                raise HTTPException(409, f"A start page is past the end of the PDF, which has {pages} pages")
         values = {"review_result": review.result, "review_date": review.date, "review_note": review.note}
         if state == "published" and review.result == "failed":  # an imported copy, in its first review
             values["hidden"] = True
         _change(db, row, **values)
-        return _answer(db, id)
+        saved = _read_back(db, id)
+    return _answer(*saved)
 
 
 @admin.post("/mushafs/{id}/publish")
@@ -415,7 +455,8 @@ def publish_mushaf(id: str, publish: Publish) -> Copy:
             )
         if state != "published":
             _change(db, row, hidden=False, published_at=row["published_at"] or clock.stamp(clock.utc_now()))
-        return _answer(db, id)
+        saved = _read_back(db, id)
+    return _answer(*saved)
 
 
 @admin.post("/mushafs/{id}/hide")
@@ -432,7 +473,8 @@ def hide_mushaf(id: str) -> Copy:
             now=clock.stamp(clock.utc_now()),
             id=row["id"],
         )
-        return _answer(db, id)
+        saved = _read_back(db, id)
+    return _answer(*saved)
 
 
 @admin.post("/mushafs/{id}/withdraw")
@@ -467,7 +509,8 @@ def withdraw_mushaf(id: str, withdraw: Withdraw) -> Copy:
                 replaced_by=target,
                 replacement_coming=withdraw.replacement_coming,
             )
-        return _answer(db, id)
+        saved = _read_back(db, id)
+    return _answer(*saved)
 
 
 @admin.delete("/mushafs/{id}", status_code=204, response_class=Response)
