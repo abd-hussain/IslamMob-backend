@@ -466,6 +466,8 @@ A missing or damaged file, an unreadable count or a timeout gives `"page_count":
 
 No body. Every copy, withdrawn ones too, in `position` order. Each has the fields of a `mushafs` entry of the public list, and `preview_file` (`null` when `preview_url` is), `pdf_file`, `position`, `hidden`, `state`, `revision`, `review` (`null` until recorded), `published_at` (first publication; for an imported copy, the time of the import; `null` if never), `withdrawn_at`, `replaced_by` and `replacement_coming` (all three `null` unless withdrawn; a withdrawn copy can have `replaced_by: null`) and `updated_at`. This is **the copy object** that the routes below answer with. Page lists are shortened here.
 
+**Except a `passed` review,** which the sentence above about saving first does not cover: it reads the PDF **before** saving, to check the start pages, so a slow file can delay that change (see `POST /v1/admin/mushafs/{id}/review`). Every other change, a `failed` review too, is saved first.
+
 ```text
 GET /v1/admin/mushafs
 ```
