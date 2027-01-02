@@ -38,7 +38,16 @@ jobs:
       - name: Analyse and build
         run: ./scripts.sh check
       - name: Test on PostgreSQL
-        run: ./scripts.sh test
+        # GitHub's error summary only says "exit code 1", so the names of failed tests are repeated there.
+        # With pipefail and the last line, the step still fails whenever the tests do. This job holds no secret.
+        run: |
+          set -o pipefail
+          ./scripts.sh test --color=no 2>&1 | tee "$RUNNER_TEMP/tests.log" || {
+            status=$?
+            grep -E '^(FAILED|ERROR) ' "$RUNNER_TEMP/tests.log" | head -n 9 | cut -c 1-300 |
+              sed 's/%/%25/g; s/^/::error::/'
+            exit "$status"
+          }
 
   # Builds the container image and starts it once. It is published nowhere.
   image:
