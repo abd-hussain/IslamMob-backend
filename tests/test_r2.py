@@ -9,6 +9,7 @@ import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -296,6 +297,23 @@ def test_pages_are_counted_from_the_upload_and_after_a_new_disk_from_r2(
     assert kept_in_the_folder() == [f".pages-{name}"]
     r2.objects.clear()
     assert files.page_count(name, len(content)) is None  # a missing file has no count
+
+
+def test_the_pdf_reader_gets_an_upload_under_its_real_name(
+    admin: TestClient, r2: r2_stand_in.StandIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On GitHub the Linux reader counted no file still under its temporary name, and "unknown" was saved."""
+    content, read = two_pages(), []
+
+    def reader(command: list[str], **options: object) -> bytes:
+        read.append(Path(command[-1]).name)
+        return b"page 1: 3 0 R\npage 2: 4 0 R\n"
+
+    monkeypatch.setattr(files, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(subprocess, "check_output", reader)
+    assert upload(admin, content).json()["page_count"] == 2
+    assert read == [name_of(content)]
+    assert kept_in_the_folder() == [f".pages-{name_of(content)}"]
 
 
 def a_new_disk() -> None:

@@ -261,11 +261,14 @@ class NewFile:
         self._file.flush()
         os.fsync(self._file.fileno())
         self._file.close()
-        # Also when the file is known: this puts back content that was lost or damaged.
-        staged = Path(self._file.name)
-        storage.current().put(staged, name, self.content_type)  # before the record: no record without a file
-        if settings.storage == "r2" and self.ending == "pdf":
-            _note_pages(staged, name, self.size)
+        # The Linux PDF reader did not count an upload under its temporary name, so it gets its real one first,
+        # in a folder of its own, where nothing is served from.
+        with tempfile.TemporaryDirectory(dir=settings.files_path, prefix=".upload-") as folder:
+            staged = Path(self._file.name).rename(Path(folder) / name)
+            # Also when the file is known: this puts back content that was lost or damaged.
+            storage.current().put(staged, name, self.content_type)  # before the record: no record without a file
+            if settings.storage == "r2" and self.ending == "pdf":
+                _note_pages(staged, name, self.size)
         with connect() as db:
             created = db.execute(
                 "INSERT INTO files (name, content_type, size_bytes, created_at) "
